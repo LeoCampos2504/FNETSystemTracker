@@ -5,6 +5,11 @@ import { DateRangeFilter,setZoneSelection,useZoneSelection,ZonePlacesPicker } fr
 import type { OperationsCatalog } from '@/contracts/operations';
 import s from './operations.module.css';
 const errors:Record<string,string>={
+ FUEL_FORM_DATE_NOT_FOUND:'No se encontró esta carga con un formulario y sitio válidos.',
+ FUEL_FORM_DATE_SCOPE_MISSING:'No se encontró un proyecto y mes de plan únicos para consultar el formulario.',
+ FUEL_FORM_DATE_SYTEX_UNAVAILABLE:'Sytex no pudo entregar el export histórico. Reintentá en unos minutos.',
+ FUEL_FORM_DATE_ANSWER_MISSING:'El export histórico no tiene una fecha verificable para este formulario y sitio.',
+ FUEL_FORM_DATE_BUSY:'Ya se está recuperando una fecha. Reintentá en un momento.',
  FUEL_DOWNLOAD_NEEDS_REVIEW:'Revisá la cantidad y los posibles duplicados antes de confirmar la descarga.',FUEL_CHANGED:'Cambió la carga en Sytex. Actualizá los datos antes de confirmar.',
  GUARD_SUBZONE_INVALID:'Ingresá una subzona válida de hasta 100 caracteres.',GUARD_STORAGE_PENDING:'Falta habilitar el almacenamiento de cuadrillas. No se guardó ningún cambio.',GUARD_TECHNICIAN_UNKNOWN:'Seleccioná un técnico real del catálogo habilitado. Si no aparece, pedí que revisen el catálogo.',GUARD_OVERLAP:'Uno de los integrantes ya tiene una guardia en ese horario.',GUARD_LEGACY_OVERLAP:'Ese técnico tiene una carga histórica en el período. Seleccioná ambas cargas anteriores para vincularlas a la cuadrilla.',GUARD_LEGACY_INVALID:'Seleccioná dos cargas de técnicos distintos con las mismas fechas y conservá su período.',GUARD_LEGACY_LINKED:'Esa carga ya forma parte de una cuadrilla. Usá Registrar reemplazo.',GUARD_CHANGE_ORDER:'El reemplazo debe ser posterior al inicio del último tramo y anterior al relevo final. No se puede reescribir un tramo anterior.',GUARD_HISTORY_PRESERVED:'El historial no se borra ni se cambia de técnico. Registrá un reemplazo efectivo en la cuadrilla.',
  UNAUTHENTICATED:'Tu sesión venció. Ingresá de nuevo para continuar.',FORBIDDEN:'Tu cuenta no tiene permiso para esta acción.',FORBIDDEN_PROJECT:'La zona seleccionada no está habilitada para tu cuenta.',

@@ -5,7 +5,7 @@ vi.mock("@/server/prisma", () => ({ getPrismaClient: () => ({ $executeRaw: mocks
 vi.mock("@/server/services/sytex-supply-imports", () => ({ saveSytexSupplyExport: mocks.save }));
 // Each fake response carries its rows as JSON instead of a real workbook.
 vi.mock("read-excel-file/node", () => ({ readSheet: async (bytes: Buffer) => JSON.parse(bytes.toString("utf8")) }));
-import { configuredProjectIds, runSytexSync, syncWindowStart, syncWindows, sytexConfig, sytexSettings } from "./sytex-sync";
+import { configuredProjectIds, historicalFormDateAnswers, runSytexSync, syncWindowStart, syncWindows, sytexConfig, sytexSettings } from "./sytex-sync";
 
 const config = { baseUrl: "https://sytex.example.invalid", authorization: "Token secret", organization: "1" };
 const formHeaders = ["Código", "Nombre", "Plantilla", "Proyecto", "Códigos de sitios afectados", "Nombres de sitios afectados", "Asignado a", "Usuario colaborador"];
@@ -30,6 +30,24 @@ describe("direct Sytex synchronization", () => {
     const fuel=[answerHeaders,["FO-26-000001","[#1] Tanque","1.5A.3","Litros cargados","40","ST00001"]];
     const result=await runSytexSync("user-id",config,sytex({...projects,"/api/formdata/?org_id=1&plan_date__gte=2026-10-01&project=7":nonForms,"/api/entryanswerdata/?org_id=1&plan_date__gte=2026-10-01&project=7":fuel}),new Date("2026-10-05T15:00:00Z"));
     expect(result).toMatchObject({items:0,changed:true});expect(mocks.save).toHaveBeenCalledWith(expect.objectContaining({items:[],siteAnswers:[expect.objectContaining({answer:"40"})]}),expect.any(String),expect.any(String),"user-id");
+  });
+  it("reads only the requested execution answers from a historical project export", async () => {
+    vi.stubEnv("SYTEX_AUTHORIZATION", "Token historical-test");
+    try {
+      const calls: { url: string; headers: Record<string, string> }[] = [];
+      const rows = [
+        ["Answer", "Index", "Form", "Question", "Affected sites codes", "Group"],
+        ["2026-08-10 10:38", "1.1", "FO-26-000001", "Fecha y Hora de Inicio de tareas", "ST00001", "General"],
+        ["270", "1.46", "FO-26-000001", "Litros de combustible cargados", "ST00001", "General"],
+        ["2026-08-12", "1.1", "FO-26-000002", "Fecha y Hora de Inicio de tareas", "ST00002", "General"],
+      ];
+      const dates = await historicalFormDateAnswers("FO-26-000001", 7, "2026-08", sytex({ "/api/entryanswerdata/": rows }, calls));
+      expect(calls.at(-1)?.url).toContain("plan_date__gte=2026-08-01&plan_date__lte=2026-08-31&project=7");
+      expect(dates).toEqual([expect.objectContaining({ formCode: "FO-26-000001", index: "1.1", topic: "EJECUCION", answer: "2026-08-10 10:38" })]);
+      expect(mocks.save).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
   it("covers the two closed months and the current one in Argentina time", () => {
     expect(syncWindowStart(new Date("2026-10-05T15:00:00Z"))).toBe("2026-08-01");

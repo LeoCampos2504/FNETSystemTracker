@@ -263,7 +263,7 @@ export async function parseSytexFormExport(bytes: Uint8Array): Promise<SytexForm
 const ANSWER_COLUMNS = ["Formulario", "Grupo", "Índice", "Pregunta", "Respuesta", "Códigos de sitios afectados", "Nombres de sitios afectados", "Estado", "Última edición el", "Última edición por"];
 
 /** Joins the exports of several projects: answer files feed the materials, form lists give each form its project. */
-export function parseSytexExportSheets(sheets: unknown[][][]): SytexSupplyExport {
+export function parseSytexExportSheets(sheets: unknown[][][], onlyForm?: string): SytexSupplyExport {
   const answers: unknown[][] = [ANSWER_COLUMNS];
   const contexts = new Map<string, SytexFormContext>(), taskInfo = new Map<string, SytexTaskDates>();
   let answerSheets = 0;
@@ -276,7 +276,10 @@ export function parseSytexExportSheets(sheets: unknown[][][]): SytexSupplyExport
       if (required.some((key) => headers.filter((header) => header === key).length !== 1)) throw new Error("SYTEX_EXPORT_HEADERS_AMBIGUOUS");
       const positions = ANSWER_COLUMNS.map((key) => headers.indexOf(normalize(key)));
       if (answers.length + rows.length - 1 > MAX_ROWS + 1) throw new Error("SYTEX_EXPORT_TOO_MANY_ROWS");
-      for (const row of rows.slice(1)) answers.push(positions.map((position) => position < 0 ? null : row[position] ?? null));
+      for (const row of rows.slice(1)) {
+        if (onlyForm && exactFormReference(text(row[positions[0]])) !== onlyForm) continue;
+        answers.push(positions.map(position => position < 0 ? null : row[position] ?? null));
+      }
       answerSheets++;
     } else if (headers.includes("descripcion de la tarea")) {
       for (const [code, dates] of parseSytexTaskDates(rows)) taskInfo.set(code, dates);
