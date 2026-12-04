@@ -3,13 +3,15 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { SiteControl, SiteControlRow, SiteFuelLoad, SiteMaintenance, SiteServiceReport } from "@/contracts/operations";
 import { Feedback, matchesZone, opCall, projectLabel, useCatalog, useZoneSelection, ZoneFilter } from "./operations-common";
 import { useDateRange } from "./screen-filters";
-import { fold, inDateRange, isoDay } from "@/lib/filters";
+import { fold, inDateRange, isoDay, selectedZones } from "@/lib/filters";
 import { fuelInDateRange, reviewedFuelByOperation } from "@/lib/site-fuel-loads";
 import { OPERATIONAL_TIMEZONE, operationalDateTimeToDate } from "@/lib/operational-timezone";
 import s from "./operations.module.css";
 import c from "./site-control.module.css";
 import { IntraStockControl } from './intra-stock-control';
-import { IntraEvidenceCell, IntraTransactionControl, useIntraTransactions } from './intra-transaction-control';
+import { IntraTransactionControl, useIntraTransactions } from './intra-transaction-control';
+import { FuelDischargeDetail, FuelInvoiceStock, type FuelIntra } from './fuel-discharge-panel';
+import { fuelDischarge } from '@/lib/fuel-discharge';
 
 type Tab = "summary" | "service" | "air" | "fuel";
 const tabs: { key: Tab; label: string }[] = [
@@ -64,13 +66,22 @@ export function SiteControlView() {
   const [data, setData] = useState<SiteControl | null>(null), [error, setError] = useState(""), [loading, setLoading] = useState(true), [revision, setRevision] = useState(0);
   const [savingId,setSavingId]=useState(""),[saveError,setSaveError]=useState("");
   const reviewLock=useRef(false);
-  const toggleFuel=async(row:SiteFuelLoad)=>{
-    if(reviewLock.current||!row.review)return;
+  const toggleFuel=async(row:SiteFuelLoad, control?: "download")=>{
+    const review = control ? row.downloadReview : row.review;
+    if(reviewLock.current||!review)return;
     reviewLock.current=true;setSavingId(row.id);setSaveError("");
     try{
-      await opCall("/api/operations/fuel-review",{id:row.id,ok:!row.review.ok,version:row.review.version,sourceHash:row.review.sourceHash});
-      const fresh=await opCall<SiteControl>("/api/operations?kind=sites");
-      setData(fresh);
+      const result = await opCall<{ version: number }>("/api/operations/fuel-review", {
+        id: row.id, ok: !review.ok, version: review.version, sourceHash: review.sourceHash, control,
+      });
+      const field = control ? "downloadReview" : "review";
+      setData(current => current && ({
+        ...current,
+        fuel: current.fuel.map(load => load.id === row.id && load[field]?.sourceHash === review.sourceHash
+          ? { ...load, [field]: { ...review, ok: !review.ok, version: result.version, changed: false, updatedAt: new Date().toISOString(), updatedBy: null } }
+          : load),
+      }));
+      setRevision(v => v + 1);
     }catch(e){setSaveError(e instanceof Error?e.message:"No se pudo guardar el control.");}
     finally{setSavingId("");reviewLock.current=false;}
   };
@@ -88,7 +99,8 @@ export function SiteControlView() {
   // Many sites have no generator or air conditioner, or no preventive in the synchronized months: they are hidden unless asked for.
   const empty = zoneSites.filter((r) => !hasData(r)).length;
   const sites = useMemo(() => withoutData || picked.length ? zoneSites : zoneSites.filter(hasData), [zoneSites, withoutData, picked]);
-  const fuel = useMemo(() => (data?.fuel ?? []).filter((f) => siteOk(f.siteCode, f.siteName, f.project) && fuelInDateRange(f.date, range)), [data, chosen, picked, term, range]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [includeUndated, setIncludeUndated] = useState(true);
+  const fuel = useMemo(() => (data?.fuel ?? []).filter((f) => siteOk(f.siteCode, f.siteName, f.project) && (f.date ? fuelInDateRange(f.date, range) : includeUndated)), [data, chosen, picked, term, range, includeUndated]); // eslint-disable-line react-hooks/exhaustive-deps
   const services = useMemo(() => (data?.services ?? []).filter((r) => siteOk(r.siteCode, r.siteName, r.project) && inDateRange(r.date, range)), [data, chosen, picked, term, range]); // eslint-disable-line react-hooks/exhaustive-deps
   const allSites = data?.sites ?? [];
   const count = (pick: (r: SiteControlRow) => SiteMaintenance | null, state: Due) => sites.filter((r) => dueState(pick(r)) === state).length;
@@ -122,13 +134,13 @@ export function SiteControlView() {
       {tab === "service" && <Services rows={services} sites={sites} onOpen={setOpen} />}
       {tab === "air" && <AirFilters rows={sites} onOpen={setOpen} />}
       {tab === "fuel" && <>
-        <p className={s.note}>Una fila por carga, ordenada por realización: fecha de carga o inicio informado en el FO. No se usa la aprobación. Los registros sin fecha de realización se conservan y aparecen con «Todas las fechas».</p>
-        {(data?.fuel ?? []).some(f => !f.date) && <p className={s.note}>Hay cargas sin fecha de realización disponible. Se muestran como «Sin fecha en FO», sin inventar un día.</p>}
+        <p className={s.note}>Una fila por carga, ordenada por realización: fecha de carga o inicio informado en el FO. No se usa la aprobación. Incluye preventivos, correctivos, ECP y otros orígenes sincronizados.</p>
+        <label className={c.undated}><input type="checkbox" checked={includeUndated} onChange={event => setIncludeUndated(event.target.checked)}/> Incluir cargas sin fecha en Sytex</label>
         <h2 className={c.subhead}>Litros controlados por operación</h2>
-        <p className={s.note}>Marcá OK para sumar esa carga. El control se guarda en FNET y se puede desmarcar. Estos totales respetan los filtros de arriba.</p>
+        <p className={s.note}>OK datos suma la carga al control por operación. OK descarga confirma que ya la descargaste.</p>
         <div className={c.cards} aria-live="polite">{checkedTotals.map(t=><div key={t.operation}><span>{t.operation}</span><strong>{liters(t.liters)}</strong><small>{t.count} cargas OK{t.unknownLiters?` · ${t.unknownLiters} sin litros informados`:""}</small></div>)}</div>
         {!checkedTotals.length&&<p className={s.note}>Todavía no hay cargas marcadas OK en este filtro.</p>}
-        {zones.data?.admin && data && <><IntraTransactionControl control={intra}/><IntraStockControl fuelRevision={data.fuel} /></>}
+        {zones.data?.admin && data && <><IntraTransactionControl control={intra}/><FuelInvoiceStock intra={intra} zones={selectedZones(chosen.places)}/><IntraStockControl fuelRevision={data.fuel} /></>}
         {fuel.some(f=>f.possibleDuplicate)&&<p className={s.note} role="status">Hay distintas evidencias para un mismo formulario sin coincidencia exacta. Se conservan para revisión; el total puede incluir duplicados. Revisalos antes de marcar OK.</p>}
         <FuelLoads rows={fuel} onOpen={setOpen} onToggle={toggleFuel} savingId={savingId} intra={zones.data?.admin ? intra : undefined} />
       </>}
@@ -144,10 +156,10 @@ const byDue = (pick: (r: SiteControlRow) => SiteMaintenance | null) => (a: SiteC
 function SiteName({ row, onOpen }: { row: { siteCode: string; siteName: string }; onOpen: (code: string) => void }) {
   return <button type="button" className={c.siteLink} onClick={() => onOpen(row.siteCode)}><strong>{row.siteCode}</strong><small>{row.siteName || "Sin nombre"}</small></button>;
 }
-function Paged<T>({ rows, empty, head, render }: { rows: T[]; empty: string; head: string[]; render: (row: T) => ReactNode }) {
+function Paged<T>({ rows, empty, head, render, tableClass = "" }: { rows: T[]; empty: string; head: string[]; render: (row: T) => ReactNode; tableClass?: string }) {
   const [page, setPage] = useState(1), pages = Math.max(1, Math.ceil(rows.length / 50)), current = Math.min(page, pages);
   return <>
-    <div className={s.tableWrap}><table className={s.compact + " " + c.table}><thead><tr>{head.map((h) => <th key={h}>{h}</th>)}</tr></thead><tbody>{rows.slice((current - 1) * 50, current * 50).map(render)}</tbody></table></div>
+    <div className={s.tableWrap}><table className={s.compact + " " + c.table + " " + tableClass}><thead><tr>{head.map((h) => <th key={h}>{h}</th>)}</tr></thead><tbody>{rows.slice((current - 1) * 50, current * 50).map(render)}</tbody></table></div>
     {!rows.length && <p className={s.note}>{empty}</p>}
     {rows.length > 50 && <div className={s.pager}><button disabled={current <= 1} onClick={() => setPage(current - 1)}>Anterior</button><span>{rows.length} registros · página {current} de {pages}</span><button disabled={current >= pages} onClick={() => setPage(current + 1)}>Siguiente</button></div>}
   </>;
@@ -191,23 +203,59 @@ function AirFilters({ rows, onOpen }: { rows: SiteControlRow[]; onOpen: (code: s
   </tr>} />;
 }
 
-function FuelLoads({ rows, onOpen, onToggle, savingId="", intra }: { rows: SiteFuelLoad[]; onOpen?: (code: string) => void; onToggle?: (row:SiteFuelLoad)=>void; savingId?:string; intra?: ReturnType<typeof useIntraTransactions> }) {
-  return <Paged rows={rows} empty="No hay cargas de combustible para este filtro." head={["Fecha", "Sitio", "Operación", "Litros", "Nivel antes → después", "Combustible", "Horómetro", "Origen", "Formulario", ...(intra ? ["Descarga y factura en Intra"] : []), "Control manual"]} render={(f) => <tr key={f.id}>
-    <td className={s.nowrap}>{f.date ? dateTime(f.date) : 'Sin fecha en FO'}{f.dateBasis === "FORM_START" && <small>Inicio de tareas (FO)</small>}{f.dateBasis === "LOAD" && <small>Fecha de carga</small>}</td>
-    <td>{onOpen?<SiteName row={f} onOpen={onOpen} />:<><strong>{f.siteCode}</strong><small>{f.siteName}</small></>}</td>
-    <td>{f.project?projectLabel(f.project):"Sin operación"}</td>
-    <td className={c.num}><strong>{liters(f.liters)}</strong></td>
-    <td><Level before={f.levelBefore} after={f.levelAfter} /></td>
-    <td>{f.fuel || <span className={c.muted}>No informado</span>}</td>
-    <td className={c.num}>{f.hourmeter ? f.hourmeter + " h" : <span className={c.muted}>—</span>}</td>
-    <td><span className={c.origin}>{f.origin.charAt(0) + f.origin.slice(1).toLowerCase()}</span><small>{f.evidence === "SUPPLY_DECLARATION" ? "Insumo declarado ECP" : f.source}{f.possibleDuplicate ? " · Revisar duplicado" : ""}</small></td>
-    <td className={s.nowrap}><FormLink code={f.formCode} link={f.link} /></td>
-    {intra && <td><IntraEvidenceCell rows={intra.bySource.get(f.id)} expected={f.liters} available={!!intra.data?.report} balances={intra.balances} stock={intra.data?.stock} ambiguous={intra.reviewSources.has(f.id)}/></td>}
-    <td><button type="button" className={f.review?.ok?c.fuelOk:undefined} aria-pressed={f.review?.ok??false} aria-label={`${f.review?.ok?"Desmarcar":"Marcar"} OK ${f.formCode} ${f.siteCode} ${dateTime(f.date)}`} disabled={!onToggle||!f.review||!!savingId} onClick={()=>onToggle?.(f)}>{savingId===f.id?"Guardando…":f.review?.ok?"✓ OK":"Marcar OK"}</button>{f.review?.changed&&<small>Fecha o datos actualizados: revisá el OK anterior. Se conserva su historial.</small>}{f.review?.updatedBy&&<small>{f.review.updatedBy} · {dateTime(f.review.updatedAt)}</small>}</td>
-  </tr>} />;
+type FuelToggle = (row: SiteFuelLoad, control?: "download") => void;
+
+function FuelLoads({ rows, onOpen, onToggle, savingId="", intra }: {
+  rows: SiteFuelLoad[]; onOpen?: (code: string) => void; onToggle?: FuelToggle; savingId?: string; intra?: FuelIntra;
+}) {
+  const [filter, setFilter] = useState("all");
+  const [sort, setSort] = useState("newest");
+  const ranked = rows.filter(load => {
+    if (filter === "all") return true;
+    const { status } = fuelDischarge(load, intra?.bySource.get(load.id) ?? [], !!intra?.data?.report, !!intra?.reviewSources.has(load.id));
+    return filter === "pending" ? status === "pending" || status === "partial" : status === "review";
+  });
+  const visible = sort === "oldest" ? [...ranked.filter(load => load.date).reverse(), ...ranked.filter(load => !load.date)] : ranked;
+  return <>
+    <div className={s.toolbar}>
+      <label>Estado de descarga<select value={filter} onChange={event => setFilter(event.target.value)}>
+        <option value="all">Todas las cargas</option><option value="pending">Pendientes o parciales</option><option value="review">Para revisar</option>
+      </select></label>
+      <label>Orden<select value={sort} onChange={event => setSort(event.target.value)}>
+        <option value="newest">Más recientes primero</option><option value="oldest">Más antiguas primero</option>
+      </select></label>
+    </div>
+    <Paged key={filter + sort} tableClass={c.fuelTable} rows={visible} empty="No hay cargas de combustible para este filtro."
+      head={["Sitio y formulario", "Realización y origen", "Carga en sitio (Sytex)", "Descarga en Intra", "Controles manuales"]} render={load => <tr key={load.id}>
+      <td data-label="Sitio y formulario">{onOpen ? <SiteName row={load} onOpen={onOpen}/> : <><strong>{load.siteCode}</strong><small>{load.siteName}</small></>}
+        <small>{load.project ? projectLabel(load.project) : "Sin operación"}</small><FormLink code={load.formCode} link={load.link}/>
+      </td>
+      <td data-label="Realización y origen"><strong>{load.date ? dateTime(load.date) : 'Sin fecha en Sytex'}</strong>
+        <small>{load.origin || 'Sin origen'} · {load.evidence === "SUPPLY_DECLARATION" ? "Insumo declarado" : load.source}</small>
+        {load.dateBasis === "FORM_START" && <small>Inicio informado en el formulario</small>}
+        {load.possibleDuplicate && <small>Posible carga repetida · revisar</small>}
+      </td>
+      <td data-label="Carga en sitio (Sytex)" className={c.fuelMeasurements}><strong>{liters(load.liters)}{load.fuel ? ' · ' + load.fuel : ''}</strong>
+        <small>Horómetro: {load.hourmeter ? /h$/i.test(load.hourmeter.trim()) ? load.hourmeter : load.hourmeter + ' h' : 'Sin informar'}</small>
+        <small>Nivel antes → después</small><Level before={load.levelBefore} after={load.levelAfter}/>
+      </td>
+      <td data-label="Descarga en Intra"><FuelDischargeDetail load={load} intra={intra}/></td>
+      <td data-label="Controles manuales"><div className={c.fuelActions}>
+        <button type="button" aria-pressed={load.review?.ok ?? false} disabled={!onToggle || !load.review || !!savingId}
+          className={load.review?.ok ? c.fuelOk : undefined} onClick={() => onToggle?.(load)}>{load.review?.ok ? '✓ OK datos' : 'OK datos'}</button>
+        <button type="button" aria-pressed={load.downloadReview?.ok ?? false}
+          disabled={!onToggle || !load.downloadReview || !!savingId || (!load.downloadReview.ok && (!load.liters || load.possibleDuplicate))}
+          className={load.downloadReview?.ok ? c.fuelOk : undefined} onClick={() => onToggle?.(load, "download")}>{load.downloadReview?.ok ? '✓ OK descarga' : 'OK descarga'}</button>
+      </div>
+        {savingId === load.id && <small role="status">Guardando…</small>}
+        {load.review?.changed && <small>El control de datos quedó pendiente al cambiar Sytex.</small>}
+        {load.downloadReview?.changed && <small>Revisá el OK de descarga anterior: cambió Sytex.</small>}
+      </td>
+    </tr>}/>
+  </>;
 }
 
-function SiteDetail({ site, fuel, services, onClose, onToggle, savingId, intra }: { site: SiteControlRow; fuel: SiteFuelLoad[]; services: SiteServiceReport[]; onClose: () => void; onToggle:(row:SiteFuelLoad)=>void; savingId:string; intra?: ReturnType<typeof useIntraTransactions> }) {
+function SiteDetail({ site, fuel, services, onClose, onToggle, savingId, intra }: { site: SiteControlRow; fuel: SiteFuelLoad[]; services: SiteServiceReport[]; onClose: () => void; onToggle:FuelToggle; savingId:string; intra?: FuelIntra }) {
   const last = services.find((r) => r.serviceDone) ?? services[0] ?? null, total = fuel.reduce((sum, f) => sum + (f.liters ?? 0), 0);
   return <div className={s.overlay} onClick={onClose}><section className={s.dialog + " " + c.detail} role="dialog" aria-modal="true" aria-label={"Sitio " + site.siteCode} onClick={(e) => e.stopPropagation()}>
     <div className={s.heading}><div><span className={s.kicker}>{site.project ? projectLabel(site.project) : "Sin zona"}</span><h2>{site.siteCode} · {site.siteName || "Sin nombre"}</h2></div><button onClick={onClose}>Cerrar</button></div>

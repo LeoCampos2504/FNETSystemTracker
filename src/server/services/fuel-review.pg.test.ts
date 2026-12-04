@@ -33,6 +33,17 @@ describe("shared fuel OK on existing audit storage, synthetic PostgreSQL",()=>{
     const events=await pg.query<{detail:{ok:boolean};actor_id:string;created_at:Date}>("SELECT * FROM ops_events ORDER BY created_at");
     expect(events.rows.map(r=>r.detail.ok)).toEqual([true,false]);expect(events.rows.every(r=>r.actor_id===actor.user.id&&r.created_at)).toBe(true);
   });
+  it("records a manual download independently of the older data check", async () => {
+    await saveFuelReview(actor,input(),async()=>[row]);
+    expect((await attachFuelReviews([row]))[0].downloadReview).toMatchObject({ok:false,version:0});
+    await saveFuelReview(actor,{...input(),control:"download"},async()=>[row]);
+    const [saved] = await attachFuelReviews([row]);
+    expect(saved.review).toMatchObject({ok:true,version:1});
+    expect(saved.downloadReview).toMatchObject({ok:true,version:1,updatedBy:actor.user.name});
+    expect((await attachFuelReviews([{...row,liters:60}]))[0].downloadReview).toMatchObject({ok:false,changed:true});
+    await saveFuelReview(actor,{...input(false,1),control:"download"},async()=>[row]);
+    expect((await attachFuelReviews([row]))[0]).toMatchObject({review:{ok:true,version:1},downloadReview:{ok:false,version:2}});
+  });
   it("rejects stale concurrent versions without losing the previous OK",async()=>{
     await saveFuelReview(actor,input(),async()=>[row]);
     await expect(saveFuelReview(actor,input(false),async()=>[row])).rejects.toMatchObject({code:"STALE_VERSION"});

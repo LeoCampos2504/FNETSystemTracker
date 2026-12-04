@@ -54,3 +54,26 @@
 .table.table td.num{white-space:nowrap}
 .inlineButton{display:inline !important;min-height:0 !important;padding:0 !important;border:0 !important;background:transparent !important;color:var(--brand) !important;font-weight:600 !important;text-decoration:underline;cursor:pointer}
 .fuelOk{background:#e5f5eb !important;color:#17683a !important;border-color:#a6d7b9 !important}
+
+.undated{display:flex;align-items:center;gap:.5rem;margin:.7rem 0}
+.fuelMeasurements{min-width:155px}
+.fuelActions{display:flex;flex-direction:column;align-items:flex-start;gap:5px}
+.fuelActions button{white-space:nowrap}
+.discharge{min-width:180px;display:grid;justify-items:start;gap:3px}
+.dischargeBadge{display:inline-block;padding:3px 7px;border-radius:6px;font-size:.82rem;font-weight:650}
+.dischargePending{background:light-dark(#fff0ce,#513b16);color:light-dark(#805014,#ffdd9a)}
+.dischargeReview{background:light-dark(#fde9e9,#532929);color:light-dark(#8f2929,#ffd1d1)}
+.dischargeOk{background:light-dark(#e4f6eb,#1c452d);color:light-dark(#17683a,#adeac1)}
+.dischargeUnknown{background:var(--surface-soft,#eef1f6);color:var(--muted)}
+.invoiceLine{font-size:.86rem;max-width:100%}
+.invoiceLine summary{cursor:pointer;color:var(--brand)}
+@media(max-width:740px){
+  .table.fuelTable,.table.fuelTable tbody{display:block;width:100%;min-width:0}
+  .table.fuelTable thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  .table.fuelTable tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));border:1px solid var(--line);border-radius:10px;margin:7px 0}
+  .table.fuelTable td{display:block;min-width:0;border:0;padding:8px;overflow-wrap:anywhere}
+  .table.fuelTable td::before{display:block;content:attr(data-label);color:var(--muted);font-size:.75rem;font-weight:600;margin-bottom:4px}
+  .table.fuelTable td:last-child{grid-column:1/-1}
+  .table.fuelTable .discharge,.table.fuelTable .level{min-width:0}
+  .table.fuelTable .fuelActions{flex-direction:row;flex-wrap:wrap}
+}
