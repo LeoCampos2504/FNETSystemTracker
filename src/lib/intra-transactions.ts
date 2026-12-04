@@ -1,6 +1,6 @@
 import type { IntraTransaction } from '@/contracts/intra-transactions';
 import type { Material, SiteFuelLoad } from '@/contracts/operations';
-import { fold, zoneCode } from './filters';
+import { fold, siteCodeKey, zoneCode } from './filters';
 import { milli } from './intra-stock';
 
 export function sytexFormLink(value: string) {
@@ -16,11 +16,6 @@ export function sytexFormLink(value: string) {
   } catch {
     return null;
   }
-}
-
-function siteKey(value: string) {
-  // Cell IDs may use ST263 while Acronimo/Sytex uses ST00263.
-  return value.trim().toUpperCase().replace(/^([A-Z]+)0+(?=\d+$)/, '$1');
 }
 
 export function fuelProduct(value: string) {
@@ -46,7 +41,7 @@ export function matchIntraTransactions(rows: IntraTransaction[], fuel: SiteFuelL
   for (const candidate of candidates) {
     const form = candidate.link && sytexFormLink(candidate.link);
     if (!form || !candidate.site || !candidate.project) continue;
-    const key = JSON.stringify([form.id, siteKey(candidate.site), zoneCode(candidate.project)]);
+    const key = JSON.stringify([form.id, siteCodeKey(candidate.site), zoneCode(candidate.project)]);
     const group = byForm.get(key) ?? [];
     group.push(candidate);
     byForm.set(key, group);
@@ -54,10 +49,11 @@ export function matchIntraTransactions(rows: IntraTransaction[], fuel: SiteFuelL
   const links: Record<number, { id: string; formCode: string }> = {};
   const ambiguous: number[] = [];
   const reviewSources = new Set<string>();
+  const formEvidence: Record<number, string[]> = {};
   for (const row of rows) {
     const form = row.link && sytexFormLink(row.link);
     if (!form) continue;
-    const group = byForm.get(JSON.stringify([form.id, siteKey(row.site), row.operation])) ?? [];
+    const group = byForm.get(JSON.stringify([form.id, siteCodeKey(row.site), row.operation])) ?? [];
     const fuelKind = fuelProduct(row.product);
     const uncertainFuel = fuelKind ? group.filter(candidate => !candidate.product.trim()) : [];
     const matching = group.filter(candidate => {
@@ -67,11 +63,15 @@ export function matchIntraTransactions(rows: IntraTransaction[], fuel: SiteFuelL
     });
     if (matching.length > 1 || matching[0]?.duplicate || row.duplicate || uncertainFuel.length) {
       ambiguous.push(row.row);
-      [...matching, ...uncertainFuel].forEach(candidate => reviewSources.add(candidate.id));
+      const ids = [...new Set([...matching, ...uncertainFuel].map(candidate => candidate.id))];
+      ids.forEach(id => reviewSources.add(id));
+      // A matching form, site and operation identify the report evidence even
+      // when several physical loads could account for the same movement.
+      if (fuelKind && ids.length) formEvidence[row.row] = ids;
     }
     else if (matching.length === 1) links[row.row] = { id: matching[0].id, formCode: matching[0].formCode };
   }
-  return { links, ambiguous, reviewSources: [...reviewSources] };
+  return { links, ambiguous, formEvidence, reviewSources: [...reviewSources] };
 }
 
 export const transactionInvoiceKey = (row: Pick<IntraTransaction, 'invoice' | 'product' | 'scope'>) => JSON.stringify([row.invoice, fold(row.product), fold(row.scope)]);

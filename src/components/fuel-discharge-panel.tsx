@@ -34,9 +34,19 @@ export function FuelDischargeDetail({ load, intra }: { load: SiteFuelLoad; intra
     group.push(move);
     groups.set(key, group);
   }
+  const formMoves = new Map<string, IntraTransaction[]>();
+  for (const move of intra?.byFormEvidence.get(load.id) ?? []) {
+    const key = transactionInvoiceKey(move), group = formMoves.get(key) ?? [];
+    group.push(move);
+    formMoves.set(key, group);
+  }
+  const status = state.status === 'review' && formMoves.size ? 'Factura en el FO · revisar asignación'
+    : state.status === 'unknown' && !intra ? 'Cruce disponible en Administración'
+    : state.status === 'unknown' && intra?.error ? 'Cruce no disponible'
+    : fuelDischargeLabels[state.status];
   return <div className={c.discharge}>
-    <span className={c.dischargeBadge + ' ' + tone[state.status]}>{state.status === 'unknown' && !intra ? 'Cruce disponible en Administración' : fuelDischargeLabels[state.status]}</span>
-    {intra?.data?.report && <small><b>{liters(state.excel)}</b> de descarga vinculados en el listado</small>}
+    <span className={c.dischargeBadge + ' ' + tone[state.status]}>{status}</span>
+    {moves.length > 0 && <small><b>{liters(state.excel)}</b> descargados para esta carga</small>}
     {state.pending !== null && state.pending > 0 && <small><b>{liters(state.pending)}</b> pendientes según el cruce</small>}
     {[...groups].map(([key, group]) => {
       const balance = intra?.balances.get(key), stock = intra?.data?.stock?.[key];
@@ -47,6 +57,17 @@ export function FuelDischargeDetail({ load, intra }: { load: SiteFuelLoad; intra
         {group.map(move => <small key={move.row}>{date(move.date)} · {liters(move.used)} · {move.status}</small>)}
         <small>Saldo estimado de la factura: {balance?.remaining == null ? 'Revisar' : liters(balance.remaining)}</small>
         {stock !== undefined && <small>Stock informado por Intra: {liters(stock)}</small>}
+      </details>;
+    })}
+    {[...formMoves].map(([key, group]) => {
+      const confirmed = group.filter(move => move.downloaded && !move.duplicate);
+      const total = confirmed.reduce((sum, move) => sum + milli(move.used), 0) / 1000;
+      const balance = intra?.balances.get(key)?.remaining;
+      return <details key={key} className={c.invoiceLine}>
+        <summary><b>{group[0].invoice}</b> · {confirmed.length ? liters(total) + ' en el FO' : 'Descarga a revisar'}</summary>
+        <small>Movimiento del mismo formulario y sitio, pendiente de asignar a una carga.</small>
+        {group.map(move => <small key={move.row}>{date(move.date)} · {liters(move.used)} · {move.status}{move.duplicate ? ' · repetido en el listado' : ''}</small>)}
+        <small>Saldo estimado de la factura: {balance == null ? 'Revisar' : liters(balance)}</small>
       </details>;
     })}
     {load.downloadReview?.ok && state.status !== 'downloaded' && <small>Descarga confirmada manualmente. La factura y los litros de Intra se actualizan al importar el próximo listado.</small>}

@@ -1,6 +1,6 @@
 import type { SiteFuelLoad } from "@/contracts/operations";
 import { operationalDateKey, operationalDateTimeToEpoch } from "./operational-timezone";
-import { zoneCode, type DateRange } from "./filters";
+import { siteCodeKey, zoneCode, type DateRange } from "./filters";
 
 /** Sum only checked events in the supplied (already filtered and authorized) list, never round away milliliters. */
 export function reviewedFuelByOperation(rows:SiteFuelLoad[]) {
@@ -45,8 +45,19 @@ export function reconcileFuelLoads(rows: SiteFuelLoad[]): SiteFuelLoad[] {
     if (sytex.length === 1 && n8n.length === 1) replaced.add(sytex[0].id);
   }
   const kept = rows.filter((r) => !replaced.has(r.id));
-  const byForm = new Map<string, Set<string>>();
-  for (const row of kept) { const key = JSON.stringify([row.formCode, row.siteCode.trim().toUpperCase()]); const sources = byForm.get(key) ?? new Set<string>(); sources.add(row.evidence ?? row.source); byForm.set(key, sources); }
-  return kept.map((row) => ({ ...row, possibleDuplicate: (byForm.get(JSON.stringify([row.formCode, row.siteCode.trim().toUpperCase()]))?.size ?? 0) > 1 }))
+  const byForm = new Map<string, SiteFuelLoad[]>();
+  const formSite = (row: SiteFuelLoad) => JSON.stringify([row.formCode, siteCodeKey(row.siteCode)]);
+  for (const row of kept) {
+    const group = byForm.get(formSite(row)) ?? [];
+    group.push(row);
+    byForm.set(formSite(row), group);
+  }
+  return kept.map((row) => ({
+    ...row,
+    possibleDuplicate: byForm.get(formSite(row))!.some(other =>
+      (other.evidence ?? other.source) !== (row.evidence ?? row.source)
+      && (other.liters === null || row.liters === null || other.liters === row.liters)
+      && (other.hourmeter === null || row.hourmeter === null || measure(other.hourmeter) === measure(row.hourmeter))),
+  }))
     .sort((a, b) => epoch(b.date) - epoch(a.date) || a.id.localeCompare(b.id));
 }

@@ -140,9 +140,14 @@ export function SiteControlView() {
         <p className={s.note}>OK datos suma la carga al control por operación. OK descarga confirma que ya la descargaste.</p>
         <div className={c.cards} aria-live="polite">{checkedTotals.map(t=><div key={t.operation}><span>{t.operation}</span><strong>{liters(t.liters)}</strong><small>{t.count} cargas OK{t.unknownLiters?` · ${t.unknownLiters} sin litros informados`:""}</small></div>)}</div>
         {!checkedTotals.length&&<p className={s.note}>Todavía no hay cargas marcadas OK en este filtro.</p>}
-        {zones.data?.admin && data && <><IntraTransactionControl control={intra}/><FuelInvoiceStock intra={intra} zones={selectedZones(chosen.places)}/><IntraStockControl fuelRevision={data.fuel} /></>}
+        {zones.data?.admin && data && <><IntraTransactionControl control={intra} inline/>
+          <p className={s.note} role="status">{intra.error ? 'No se pudo consultar el cruce con Intra. Las cargas de Sytex siguen disponibles.' :
+            !intra.data ? 'Consultando el listado de Intra…' : !intra.data.report ? 'Todavía no hay un listado de Intra guardado.' :
+            `${Object.keys(intra.data.links).length} movimientos vinculados a una carga · ${Object.keys(intra.data.formEvidence ?? {}).length} con factura encontrada en el FO y carga por revisar · ${intra.data.report.rows.length} movimientos de combustible en el listado`}</p>
+        </>}
         {fuel.some(f=>f.possibleDuplicate)&&<p className={s.note} role="status">Hay distintas evidencias para un mismo formulario sin coincidencia exacta. Se conservan para revisión; el total puede incluir duplicados. Revisalos antes de marcar OK.</p>}
         <FuelLoads rows={fuel} onOpen={setOpen} onToggle={toggleFuel} savingId={savingId} intra={zones.data?.admin ? intra : undefined} />
+        {zones.data?.admin && data && <><FuelInvoiceStock intra={intra} zones={selectedZones(chosen.places)}/><IntraStockControl fuelRevision={data.fuel} /></>}
       </>}
     </>}
     {detail && data && <SiteDetail site={detail} fuel={data.fuel.filter((f) => f.siteCode === detail.siteCode)} services={data.services.filter((r) => r.siteCode === detail.siteCode)} onClose={() => setOpen("")} onToggle={toggleFuel} savingId={savingId} intra={zones.data?.admin ? intra : undefined} />}
@@ -226,7 +231,7 @@ function FuelLoads({ rows, onOpen, onToggle, savingId="", intra }: {
       </select></label>
     </div>
     <Paged key={filter + sort} tableClass={c.fuelTable} rows={visible} empty="No hay cargas de combustible para este filtro."
-      head={["Sitio y formulario", "Realización y origen", "Carga en sitio (Sytex)", "Descarga en Intra", "Controles manuales"]} render={load => <tr key={load.id}>
+      head={["Sitio y formulario", "Realización y origen", "Carga en sitio (Sytex)", "Factura y litros en Intra", "Controles manuales"]} render={load => <tr key={load.id}>
       <td data-label="Sitio y formulario">{onOpen ? <SiteName row={load} onOpen={onOpen}/> : <><strong>{load.siteCode}</strong><small>{load.siteName}</small></>}
         <small>{load.project ? projectLabel(load.project) : "Sin operación"}</small><FormLink code={load.formCode} link={load.link}/>
       </td>
@@ -239,7 +244,7 @@ function FuelLoads({ rows, onOpen, onToggle, savingId="", intra }: {
         <small>Horómetro: {load.hourmeter ? /h$/i.test(load.hourmeter.trim()) ? load.hourmeter : load.hourmeter + ' h' : 'Sin informar'}</small>
         <small>Nivel antes → después</small><Level before={load.levelBefore} after={load.levelAfter}/>
       </td>
-      <td data-label="Descarga en Intra"><FuelDischargeDetail load={load} intra={intra}/></td>
+      <td data-label="Factura y litros en Intra"><FuelDischargeDetail load={load} intra={intra}/></td>
       <td data-label="Controles manuales"><div className={c.fuelActions}>
         <button type="button" aria-pressed={load.review?.ok ?? false} disabled={!onToggle || !load.review || !!savingId}
           className={load.review?.ok ? c.fuelOk : undefined} onClick={() => onToggle?.(load)}>{load.review?.ok ? '✓ OK datos' : 'OK datos'}</button>

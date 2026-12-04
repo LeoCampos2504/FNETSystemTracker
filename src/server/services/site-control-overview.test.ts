@@ -4,6 +4,8 @@ const mock=vi.hoisted(()=>({answers:vi.fn(),fuel:vi.fn(),catalog:vi.fn(),reviews
 vi.mock("@/server/prisma",()=>({getPrismaClient:()=>({sytex_site_answers:{findMany:mock.answers},cargas_combustible_ge:{findMany:mock.fuel},sytex_site_maintenance:{findMany:async()=>[]},sytex_form_links:{findMany:async()=>[]},sytex_supply_import_items:{findMany:mock.supplies},insumos:{findMany:async()=>[]}})}));
 vi.mock("./operations",()=>({catalog:mock.catalog,yearlyMaintenance:()=>[]}));
 vi.mock("./fuel-review",()=>({attachFuelReviews:mock.reviews}));
+import { parseTransactionRows } from "@/server/intra-transactions-import";
+import { matchIntraTransactions } from "@/lib/intra-transactions";
 import { siteControl } from "./site-control";
 const actor={user:{id:"test",role:"ADMIN"} as User,allowed:null};
 const task=(code:string,project:string,type:string)=>({code,project,type,description:"Formulario de prueba",siteCode:"ST00001",siteName:"Prueba",technicians:[]});
@@ -44,6 +46,22 @@ describe("fuel overview reads every authorized event",()=>{
     mock.fuel.mockResolvedValue([load(BigInt(1))]);
     const result=await siteControl(actor);
     expect(result.fuel[0]).toMatchObject({date:'2026-10-02T13:00:00.000Z',dateBasis:'FORM_START',reportedAt:'2026-11-01T11:00:00.000Z'});
+  });
+  it('keeps the FO date and measurements beside both Intra invoices without requiring the auxiliary link table', async () => {
+    const link = 'https://fv.sytex.io/es/1/d/f/00000000-0000-4000-8000-000000000001';
+    mock.catalog.mockResolvedValue({ tasks: [{ ...task('FO-26-000001', 'NON - MCC', 'CORRECTIVO'), formLink: link }], projects: [] });
+    mock.answers.mockResolvedValue([{ formCode: 'FO-26-000001', siteCode: 'ST1', topic: 'EJECUCION',
+      question: 'Fecha y hora de inicio de las tareas', answer: '2/11/2026 8:15', import: { importedAt: new Date('2026-11-12') } }]);
+    mock.fuel.mockResolvedValue([{ ...load(BigInt(1)), nivel_antes: 25, nivel_final: 75, horometro: 1100 }]);
+    const list = parseTransactionRows([
+      ['Fecha', 'Factura', 'Producto', 'Region', 'Tarea', 'CellId', 'Acronimo', 'Cant.Fact.', 'Cant.Usada', 'Cant.Ajuste', 'Estado'],
+      ['2026-11-03', 'F-1', 'Gas Oil Estándar', 'MED - NON - Salta', link, 'ST1', 'ST00001', 100, 30, 0, 'Descargado'],
+      ['2026-11-04', 'F-2', 'Gas Oil Estándar', 'MED - NON - Salta', link, 'ST1', 'ST00001', 200, 20, 0, 'Descargado'],
+    ]);
+    const { fuel } = await siteControl(actor);
+    expect(fuel[0]).toMatchObject({ date: '2026-11-02T11:15:00.000Z', dateBasis: 'FORM_START', liters: 50,
+      levelBefore: '25', levelAfter: '75', hourmeter: '1100', link });
+    expect(Object.values(matchIntraTransactions(list, fuel, []).links).map(match => match.id)).toEqual(['n8n:1', 'n8n:1']);
   });
   it("limits both the result and loaded review history to allowed projects",async()=>{
     mock.fuel.mockResolvedValue([load(BigInt(1)),load(BigInt(2),"FO-26-000002")]);

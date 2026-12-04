@@ -29,5 +29,6 @@ export type IntraTransactionResult = {
   links: Record<number, { id: string; formCode: string }>;
   ambiguous: number[];
   reviewSources?: string[];
+  formEvidence?: Record<number, string[]>;
   stock?: Record<string, number>;
 };

@@ -28,6 +28,14 @@ describe('Intra transaction reconciliation', () => {
     expect(invoiceBalances([row, { ...row, ...change, row: 3 }]).get(transactionInvoiceKey(row))?.remaining).toBeNull();
   });
 
+  it('shows the invoice for the verified form/site while leaving overlapping loads unallocated', () => {
+    const other = { ...load, id: 'other', fuel: null, possibleDuplicate: true };
+    const result = matchIntraTransactions([row, { ...row, row: 3, site: 'ST264' }], [load, other], []);
+    expect(result.links).toEqual({});
+    expect(result.formEvidence).toEqual({ 2: ['load', 'other'] });
+    expect(result.ambiguous).toEqual([2]);
+  });
+
   it('requires the form, site, region and compatible product to agree', () => {
     expect(matchIntraTransactions([row], [load], []).links[2]?.id).toBe('load');
     for (const change of [{ siteCode: 'ST264' }, { project: 'BAM - Operaciones' }, { fuel: 'Gasoil premium' }, { link: null }]) {
