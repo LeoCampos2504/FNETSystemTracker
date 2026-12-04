@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import pg from "pg";
 import { importInitialSupplySources } from "./import-initial-supply-sources.mjs";
 
+const guardSubzoneMigration = "20261204_add_guard_subzones";
 const ownedMigrations = [
   "20260916_add_fnet_task_assignments",
   "20260924_add_app_users",
@@ -26,6 +27,7 @@ const ownedMigrations = [
   "20261029_add_physical_audits",
   "20261115_add_mendel_csv_archive",
   "20261116_add_mendel_purchase_comments",
+  guardSubzoneMigration,
 ];
 const ownedTables = new Set([
   "fnet_audit_people", "fnet_audit_records", "fnet_audit_files",
@@ -44,6 +46,14 @@ const ownedTables = new Set([
 export function readAppMigrations() {
   return ownedMigrations.map((name) => {
     const source = readFileSync(new URL(`../prisma/migrations/${name}/migration.sql`, import.meta.url), "utf8");
+    const checksum = createHash("sha256").update(source).digest("hex");
+    if (name === guardSubzoneMigration) {
+      // Allow only this additive column on the FNET guard crew table.
+      if (!/^ALTER TABLE "ops_guard_crews"\s+ADD COLUMN IF NOT EXISTS "sub_zone" TEXT NOT NULL DEFAULT ''\s+CHECK \(length\(trim\("sub_zone"\)\) <= 100\);$/.test(source.trim())) {
+        throw new Error("UNEXPECTED_APP_MIGRATION_STATEMENT");
+      }
+      return { name, sql: source, tables: [{ name: "ops_guard_crews", columns: ["sub_zone"] }], checksum };
+    }
     if (/^\s*(?:ALTER|DROP|TRUNCATE|DELETE|UPDATE|INSERT)\b/im.test(source)) throw new Error("UNEXPECTED_APP_MIGRATION_STATEMENT");
     const tables = [...source.matchAll(/CREATE TABLE(?: IF NOT EXISTS)? "([^"]+)" \(\n([\s\S]*?)\n\);/g)].map((match) => ({
       name: match[1],
@@ -54,11 +64,12 @@ export function readAppMigrations() {
     const sql = source
       .replace(/CREATE TABLE (?!IF NOT EXISTS)/g, "CREATE TABLE IF NOT EXISTS ")
       .replace(/CREATE (UNIQUE )?INDEX (?!IF NOT EXISTS)/g, (_, unique = "") => `CREATE ${unique}INDEX IF NOT EXISTS `);
-    return { name, sql, tables, checksum: createHash("sha256").update(source).digest("hex") };
+    return { name, sql, tables, checksum };
   });
 }
 
 export async function prepareAppDatabase(client, migrations = readAppMigrations(), report = console.log) {
+  const applied = [];
   await client.query("BEGIN");
   try {
     await client.query("SELECT pg_advisory_xact_lock(680250134140)");
@@ -76,9 +87,11 @@ export async function prepareAppDatabase(client, migrations = readAppMigrations(
       }
       if (!previous.rows.length) {
         await client.query('INSERT INTO "app_schema_migrations" ("name", "checksum") VALUES ($1, $2)', [migration.name, migration.checksum]);
+        applied.push(migration.name);
       }
     }
     await client.query("COMMIT");
+    if (applied.length) report(`Migraciones FNET aplicadas: ${applied.join(", ")}`);
     report("Tablas de aplicación FNET preparadas. Las tablas sincronizadas de Sytex se cargan desde n8n.");
   } catch (error) {
     await client.query("ROLLBACK");
