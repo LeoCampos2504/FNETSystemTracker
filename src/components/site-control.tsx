@@ -4,7 +4,7 @@ import type { SiteControl, SiteControlRow, SiteFuelLoad, SiteMaintenance, SiteSe
 import { Feedback, matchesZone, opCall, projectLabel, useCatalog, useZoneSelection, ZoneFilter } from "./operations-common";
 import { useDateRange } from "./screen-filters";
 import { fold, inDateRange, isoDay, selectedZones } from "@/lib/filters";
-import { fuelInDateRange, reviewedFuelByOperation } from "@/lib/site-fuel-loads";
+import { fuelInDateRange, matchesFuelSearch, reviewedFuelByOperation } from "@/lib/site-fuel-loads";
 import { OPERATIONAL_TIMEZONE, operationalDateTimeToDate } from "@/lib/operational-timezone";
 import s from "./operations.module.css";
 import c from "./site-control.module.css";
@@ -101,6 +101,7 @@ export function SiteControlView() {
     }
   };
   const [tab, setTab] = useState<Tab>("summary"), [query, setQuery] = useState(""), [picked, setPicked] = useState<string[]>([]), [only, setOnly] = useState<Due | "">(""), [open, setOpen] = useState(""), [withoutData, setWithoutData] = useState(false);
+  const [fuelQuery, setFuelQuery] = useState("");
   const intra = useIntraTransactions("fuel", !!zones.data?.admin && (tab === "fuel" || !!open), data);
   useEffect(() => {
     let active = true;
@@ -109,13 +110,24 @@ export function SiteControlView() {
   }, [revision]);
 
   const term = fold(query);
-  const siteOk = (code: string, name: string, project: string) => matchesZone(project, chosen) && (!picked.length || picked.includes(code)) && (!term || fold(code + " " + name).includes(term));
+  const inSelectedSites = (code: string, project: string) => matchesZone(project, chosen) && (!picked.length || picked.includes(code));
+  const siteOk = (code: string, name: string, project: string) => inSelectedSites(code, project) && (!term || fold(code + " " + name).includes(term));
   const zoneSites = useMemo(() => (data?.sites ?? []).filter((r) => siteOk(r.siteCode, r.siteName, r.project)), [data, chosen, picked, term]); // eslint-disable-line react-hooks/exhaustive-deps
   // Many sites have no generator or air conditioner, or no preventive in the synchronized months: they are hidden unless asked for.
   const empty = zoneSites.filter((r) => !hasData(r)).length;
   const sites = useMemo(() => withoutData || picked.length ? zoneSites : zoneSites.filter(hasData), [zoneSites, withoutData, picked]);
   const [includeUndated, setIncludeUndated] = useState(true);
-  const fuel = useMemo(() => (data?.fuel ?? []).filter((f) => siteOk(f.siteCode, f.siteName, f.project) && (f.date ? fuelInDateRange(f.date, range) : includeUndated)), [data, chosen, picked, term, range, includeUndated]); // eslint-disable-line react-hooks/exhaustive-deps
+  const { bySource, byFormEvidence } = intra;
+  const fuelTerm = fuelQuery.trim();
+  const fuel = useMemo(() => (data?.fuel ?? []).filter(load => {
+    const siteMatches = tab === "fuel"
+      ? inSelectedSites(load.siteCode, load.project)
+      : siteOk(load.siteCode, load.siteName, load.project);
+    if (!siteMatches || !(load.date ? fuelInDateRange(load.date, range) : includeUndated)) return false;
+    return tab !== "fuel" || !fuelTerm || matchesFuelSearch(load, fuelTerm, [
+      ...(bySource.get(load.id) ?? []), ...(byFormEvidence.get(load.id) ?? []),
+    ]);
+  }), [data, chosen, picked, term, range, includeUndated, tab, fuelTerm, bySource, byFormEvidence]); // eslint-disable-line react-hooks/exhaustive-deps
   const services = useMemo(() => (data?.services ?? []).filter((r) => siteOk(r.siteCode, r.siteName, r.project) && inDateRange(r.date, range)), [data, chosen, picked, term, range]); // eslint-disable-line react-hooks/exhaustive-deps
   const allSites = data?.sites ?? [];
   const count = (pick: (r: SiteControlRow) => SiteMaintenance | null, state: Due) => sites.filter((r) => dueState(pick(r)) === state).length;
@@ -129,10 +141,14 @@ export function SiteControlView() {
       <button onClick={() => { setLoading(true); setRevision((v) => v + 1); }} disabled={loading}>{loading ? "Actualizando…" : "Actualizar datos"}</button></header>
     <ZoneFilter state={zones} dates={{ label: "Fecha de realización", hint: "Combustible: fecha específica de carga, fecha del FO o inicio de tareas informado en el FO. La aprobación y la última edición no se usan como fecha del trabajo. Los services conservan su fecha informada y los vencimientos se calculan a hoy." }} />
     <div className={c.siteFilter}>
-      <label className={c.siteSearch}>Sitio
-        <input list="site-control-sites" value={query} placeholder="Código o nombre del sitio" onChange={(e) => { const v = e.target.value; if (v.includes(" · ") && allSites.some((r) => v.startsWith(r.siteCode + " · "))) addSite(v); else setQuery(v); }} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); const match = allSites.find((r) => fold(r.siteCode) === term) ?? (sites.length === 1 ? sites[0] : null); if (match) addSite(match.siteCode); } }} />
-        <datalist id="site-control-sites">{allSites.slice(0, 2000).map((r) => <option key={r.siteCode} value={r.siteCode + " · " + r.siteName} />)}</datalist>
-      </label>
+      {tab === "fuel" ? <label className={c.siteSearch}>Buscar cargas
+        <input type="search" value={fuelQuery} placeholder="Sitio, nro. de factura o FO" onChange={event => setFuelQuery(event.target.value)} />
+      </label> : <>
+        <label className={c.siteSearch}>Sitio
+          <input list="site-control-sites" value={query} placeholder="Código o nombre del sitio" onChange={(e) => { const v = e.target.value; if (v.includes(" · ") && allSites.some((r) => v.startsWith(r.siteCode + " · "))) addSite(v); else setQuery(v); }} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); const match = allSites.find((r) => fold(r.siteCode) === term) ?? (sites.length === 1 ? sites[0] : null); if (match) addSite(match.siteCode); } }} />
+          <datalist id="site-control-sites">{allSites.slice(0, 2000).map((r) => <option key={r.siteCode} value={r.siteCode + " · " + r.siteName} />)}</datalist>
+        </label>
+      </>}
       {picked.length > 0 && <div className={c.chips}>{picked.map((code) => <button key={code} type="button" onClick={() => setPicked(picked.filter((p) => p !== code))} aria-label={"Quitar " + code}>{code} <span aria-hidden>×</span></button>)}<button type="button" className={c.clear} onClick={() => setPicked([])}>Quitar sitios</button></div>}
     </div>
     <Feedback error={saveError || error || zones.error} />
@@ -161,7 +177,7 @@ export function SiteControlView() {
             `${Object.keys(intra.data.links).length} movimientos vinculados a una carga · ${Object.keys(intra.data.formEvidence ?? {}).length} con factura encontrada en el FO y carga por revisar · ${intra.data.report.rows.length} movimientos de combustible en el listado`}</p>
         </>}
         {fuel.some(f=>f.possibleDuplicate)&&<p className={s.note} role="status">Hay distintas evidencias para un mismo formulario sin coincidencia exacta. Se conservan para revisión; el total puede incluir duplicados. Revisalos antes de marcar OK.</p>}
-        <FuelLoads rows={fuel} onOpen={setOpen} onToggle={toggleFuel} onRecoverDate={zones.data?.admin ? recoverFuelDate : undefined} savingId={savingId} intra={zones.data?.admin ? intra : undefined} />
+        <FuelLoads rows={fuel} search={fuelQuery} onOpen={setOpen} onToggle={toggleFuel} onRecoverDate={zones.data?.admin ? recoverFuelDate : undefined} savingId={savingId} intra={zones.data?.admin ? intra : undefined} />
         {zones.data?.admin && data && <><FuelInvoiceStock intra={intra} zones={selectedZones(chosen.places)}/><IntraStockControl fuelRevision={data.fuel} /></>}
       </>}
     </>}
@@ -225,8 +241,8 @@ function AirFilters({ rows, onOpen }: { rows: SiteControlRow[]; onOpen: (code: s
 
 type FuelToggle = (row: SiteFuelLoad, control?: "download") => void;
 
-function FuelLoads({ rows, onOpen, onToggle, onRecoverDate, savingId="", intra }: {
-  rows: SiteFuelLoad[]; onOpen?: (code: string) => void; onToggle?: FuelToggle; onRecoverDate?: (load: SiteFuelLoad) => void; savingId?: string; intra?: FuelIntra;
+function FuelLoads({ rows, search="", onOpen, onToggle, onRecoverDate, savingId="", intra }: {
+  rows: SiteFuelLoad[]; search?: string; onOpen?: (code: string) => void; onToggle?: FuelToggle; onRecoverDate?: (load: SiteFuelLoad) => void; savingId?: string; intra?: FuelIntra;
 }) {
   const [filter, setFilter] = useState("all");
   const [sort, setSort] = useState("newest");
@@ -249,7 +265,7 @@ function FuelLoads({ rows, onOpen, onToggle, onRecoverDate, savingId="", intra }
         <option value="newest">Más recientes primero</option><option value="oldest">Más antiguas primero</option>
       </select></label>
     </div>
-    <Paged key={filter + sort} tableClass={c.fuelTable} rows={visible} empty="No hay cargas de combustible para este filtro."
+    <Paged key={JSON.stringify([filter, sort, search])} tableClass={c.fuelTable} rows={visible} empty="No hay cargas de combustible para este filtro."
       head={["Sitio y formulario", "Realización y origen", "Carga en sitio (Sytex)", "Factura y litros en Intra", "Controles manuales"]} render={load => <tr key={load.id}>
       <td data-label="Sitio y formulario">{onOpen ? <SiteName row={load} onOpen={onOpen}/> : <><strong>{load.siteCode}</strong><small>{load.siteName}</small></>}
         <small>{load.project ? projectLabel(load.project) : "Sin operación"}</small><FormLink code={load.formCode} link={load.link}/>

@@ -1,6 +1,24 @@
+import type { IntraTransaction } from "@/contracts/intra-transactions";
 import type { SiteFuelLoad } from "@/contracts/operations";
 import { operationalDateKey, operationalDateTimeToEpoch } from "./operational-timezone";
-import { siteCodeKey, zoneCode, type DateRange } from "./filters";
+import { fold, siteCodeKey, zoneCode, type DateRange } from "./filters";
+
+const compactReference = (value: string) => fold(value).replace(/[\s./-]+/g, "");
+
+export function matchesFuelSearch(
+  load: Pick<SiteFuelLoad, "siteCode" | "siteName" | "formCode">,
+  query: string,
+  invoices: readonly Pick<IntraTransaction, "invoice">[],
+) {
+  const term = fold(query);
+  if (!term) return true;
+  if (fold(load.siteCode + " " + load.siteName).includes(term)) return true;
+  const reference = compactReference(term);
+  if (!reference) return false;
+  return siteCodeKey(load.siteCode).includes(siteCodeKey(reference))
+    || compactReference(load.formCode).includes(reference)
+    || invoices.some(({ invoice }) => compactReference(invoice).includes(reference));
+}
 
 /** Sum only checked events in the supplied (already filtered and authorized) list, never round away milliliters. */
 export function reviewedFuelByOperation(rows:SiteFuelLoad[]) {
