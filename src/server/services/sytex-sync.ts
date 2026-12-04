@@ -151,6 +151,18 @@ async function sheet(config: Config, fetcher: Fetcher, kind: "formdata" | "entry
   }
 }
 
+/** Retrieve a single FO from one historical project export. Do not import any other answers. */
+export async function historicalFormDateAnswers(formCode: string, projectId: number, plannedMonth: string, fetcher: Fetcher = fetch) {
+  const settings = sytexSettings();
+  if (!settings) throw new SytexError("SYTEX_NOT_CONFIGURED");
+  const config = await sytexConfig(settings, fetcher);
+  const [year, month] = plannedMonth.split("-").map(Number);
+  const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const window = `plan_date__gte=${plannedMonth}-01&plan_date__lte=${plannedMonth}-${lastDay}`;
+  const rows = await sheet(config, fetcher, "entryanswerdata", projectId, window, []);
+  return (parseSytexExportSheets([rows], formCode).siteAnswers ?? []).filter(answer => answer.topic === "EJECUCION");
+}
+
 async function inBatches<T, R>(items: T[], work: (item: T) => Promise<R>, size = CONCURRENCY): Promise<R[]> {
   const results: R[] = [];
   for (let start = 0; start < items.length; start += size) results.push(...await Promise.all(items.slice(start, start + size).map(work)));

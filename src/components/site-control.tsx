@@ -85,6 +85,21 @@ export function SiteControlView() {
     }catch(e){setSaveError(e instanceof Error?e.message:"No se pudo guardar el control.");}
     finally{setSavingId("");reviewLock.current=false;}
   };
+  const recoverFuelDate = async (load: SiteFuelLoad) => {
+    if (reviewLock.current) return;
+    reviewLock.current = true;
+    setSavingId(load.id);
+    setSaveError("");
+    try {
+      await opCall<{ date: string }>("/api/operations/fuel-form-date", { id: load.id });
+      setRevision(value => value + 1);
+    } catch (error) {
+      setSaveError(error instanceof Error ? error.message : "No se pudo recuperar la fecha.");
+    } finally {
+      setSavingId("");
+      reviewLock.current = false;
+    }
+  };
   const [tab, setTab] = useState<Tab>("summary"), [query, setQuery] = useState(""), [picked, setPicked] = useState<string[]>([]), [only, setOnly] = useState<Due | "">(""), [open, setOpen] = useState(""), [withoutData, setWithoutData] = useState(false);
   const intra = useIntraTransactions("fuel", !!zones.data?.admin && (tab === "fuel" || !!open), data);
   useEffect(() => {
@@ -146,11 +161,11 @@ export function SiteControlView() {
             `${Object.keys(intra.data.links).length} movimientos vinculados a una carga · ${Object.keys(intra.data.formEvidence ?? {}).length} con factura encontrada en el FO y carga por revisar · ${intra.data.report.rows.length} movimientos de combustible en el listado`}</p>
         </>}
         {fuel.some(f=>f.possibleDuplicate)&&<p className={s.note} role="status">Hay distintas evidencias para un mismo formulario sin coincidencia exacta. Se conservan para revisión; el total puede incluir duplicados. Revisalos antes de marcar OK.</p>}
-        <FuelLoads rows={fuel} onOpen={setOpen} onToggle={toggleFuel} savingId={savingId} intra={zones.data?.admin ? intra : undefined} />
+        <FuelLoads rows={fuel} onOpen={setOpen} onToggle={toggleFuel} onRecoverDate={zones.data?.admin ? recoverFuelDate : undefined} savingId={savingId} intra={zones.data?.admin ? intra : undefined} />
         {zones.data?.admin && data && <><FuelInvoiceStock intra={intra} zones={selectedZones(chosen.places)}/><IntraStockControl fuelRevision={data.fuel} /></>}
       </>}
     </>}
-    {detail && data && <SiteDetail site={detail} fuel={data.fuel.filter((f) => f.siteCode === detail.siteCode)} services={data.services.filter((r) => r.siteCode === detail.siteCode)} onClose={() => setOpen("")} onToggle={toggleFuel} savingId={savingId} intra={zones.data?.admin ? intra : undefined} />}
+    {detail && data && <SiteDetail site={detail} fuel={data.fuel.filter((f) => f.siteCode === detail.siteCode)} services={data.services.filter((r) => r.siteCode === detail.siteCode)} onClose={() => setOpen("")} onToggle={toggleFuel} onRecoverDate={zones.data?.admin ? recoverFuelDate : undefined} savingId={savingId} intra={zones.data?.admin ? intra : undefined} />}
   </section>;
 }
 
@@ -210,8 +225,8 @@ function AirFilters({ rows, onOpen }: { rows: SiteControlRow[]; onOpen: (code: s
 
 type FuelToggle = (row: SiteFuelLoad, control?: "download") => void;
 
-function FuelLoads({ rows, onOpen, onToggle, savingId="", intra }: {
-  rows: SiteFuelLoad[]; onOpen?: (code: string) => void; onToggle?: FuelToggle; savingId?: string; intra?: FuelIntra;
+function FuelLoads({ rows, onOpen, onToggle, onRecoverDate, savingId="", intra }: {
+  rows: SiteFuelLoad[]; onOpen?: (code: string) => void; onToggle?: FuelToggle; onRecoverDate?: (load: SiteFuelLoad) => void; savingId?: string; intra?: FuelIntra;
 }) {
   const [filter, setFilter] = useState("all");
   const [sort, setSort] = useState("newest");
@@ -243,6 +258,8 @@ function FuelLoads({ rows, onOpen, onToggle, savingId="", intra }: {
         <small>{load.origin || 'Sin origen'} · {load.evidence === "SUPPLY_DECLARATION" ? "Insumo declarado" : load.source}</small>
         {load.dateBasis === "FORM_DATE" && <small>Fecha informada en el formulario</small>}
         {load.dateBasis === "FORM_START" && <small>Inicio informado en el formulario</small>}
+        {!load.date && onRecoverDate && /^FO-\d{2}-\d{6}$/.test(load.formCode) && load.siteCode &&
+          <button type="button" className={c.inlineButton} disabled={!!savingId} onClick={() => onRecoverDate(load)}>{savingId === load.id ? "Consultando Sytex…" : "Recuperar fecha"}</button>}
         {load.possibleDuplicate && <small>Posible carga repetida · revisar</small>}
       </td>
       <td data-label="Carga en sitio (Sytex)" className={c.fuelMeasurements}><strong>{liters(load.liters)}{load.fuel ? ' · ' + load.fuel : ''}</strong>
@@ -265,7 +282,7 @@ function FuelLoads({ rows, onOpen, onToggle, savingId="", intra }: {
   </>;
 }
 
-function SiteDetail({ site, fuel, services, onClose, onToggle, savingId, intra }: { site: SiteControlRow; fuel: SiteFuelLoad[]; services: SiteServiceReport[]; onClose: () => void; onToggle:FuelToggle; savingId:string; intra?: FuelIntra }) {
+function SiteDetail({ site, fuel, services, onClose, onToggle, onRecoverDate, savingId, intra }: { site: SiteControlRow; fuel: SiteFuelLoad[]; services: SiteServiceReport[]; onClose: () => void; onToggle:FuelToggle; onRecoverDate?: (load: SiteFuelLoad) => void; savingId:string; intra?: FuelIntra }) {
   const last = services.find((r) => r.serviceDone) ?? services[0] ?? null, total = fuel.reduce((sum, f) => sum + (f.liters ?? 0), 0);
   return <div className={s.overlay} onClick={onClose}><section className={s.dialog + " " + c.detail} role="dialog" aria-modal="true" aria-label={"Sitio " + site.siteCode} onClick={(e) => e.stopPropagation()}>
     <div className={s.heading}><div><span className={s.kicker}>{site.project ? projectLabel(site.project) : "Sin zona"}</span><h2>{site.siteCode} · {site.siteName || "Sin nombre"}</h2></div><button onClick={onClose}>Cerrar</button></div>
@@ -279,6 +296,6 @@ function SiteDetail({ site, fuel, services, onClose, onToggle, savingId, intra }
       {last.supplies.length > 0 && <p className={s.note}>Insumos del formulario: {last.supplies.join(" · ")}</p>}
       <details className={c.answers}><summary>Ver todas las respuestas del formulario ({last.answers.length})</summary><dl>{last.answers.map((a, i) => <div key={i}><dt>{a.question}</dt><dd>{a.answer}</dd></div>)}</dl></details></>}
     <h3 className={c.subhead}>Cargas de combustible</h3>
-    <FuelLoads rows={fuel} onToggle={onToggle} savingId={savingId} intra={intra} />
+    <FuelLoads rows={fuel} onToggle={onToggle} onRecoverDate={onRecoverDate} savingId={savingId} intra={intra} />
   </section></div>;
 }
