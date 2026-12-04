@@ -1,6 +1,6 @@
 import { readSheet } from "read-excel-file/node";
 import { exactFormReference } from "./form-references";
-import { isFormStartQuestion } from '@/lib/form-execution-date';
+import { isFormDateQuestion, isFormStartQuestion } from '@/lib/form-execution-date';
 
 type Issue = { line: number; code: string; form?: string };
 type SourceAnswer = { line: number; index: string; question: string; answer: string | null; editedAt: string | null; editor: string | null };
@@ -341,7 +341,7 @@ export function siteTopic(group: string, question: string): SytexSiteTopic | nul
   const g = normalize(group.replace(/^\[#\d+\]\s*/, "")), q = normalize(question).replace(/^[¿¡]+\s*/, "");
   // Insumos bought for the visit are read from the insumo list, not as reports about the site.
   if (/insumo|material/.test(g)) return null;
-  if (isFormStartQuestion(question)) return "EJECUCION";
+  if (isFormDateQuestion(group, question) || isFormStartQuestion(question)) return "EJECUCION";
   // Air conditioner filters: the change date and how the filter was left, inside each unit's evaporator.
   if (q.includes("fecha de reemplazo de los filtros") || q.startsWith("el filtro de aire fue") || (g.startsWith("aire acondicionado") && q.includes("filtro"))) return "FILTROS_AA";
   if (q.includes("gas refrigerante")) return null;
@@ -356,15 +356,15 @@ export function siteTopic(group: string, question: string): SytexSiteTopic | nul
   return null;
 }
 
-/** The answers the site control reads (generator service, fluids, fuel loads, air conditioner filters), one site per form. */
+/** Keep general FO dates even when the export lists several sites or leaves the site cell blank. */
 export function parseSytexSiteAnswers(rows: unknown[][]): SytexSiteAnswer[] {
   const answers = new Map<string, SytexSiteAnswer>();
   for (const row of rows.slice(1)) {
-    const formCode = exactFormReference(text(row[0])), siteCode = text(row[5])?.toUpperCase(), answer = text(row[4]);
+    const formCode = exactFormReference(text(row[0])), siteCode = text(row[5])?.toUpperCase() ?? "", answer = text(row[4]);
     const group = text(row[1]) ?? "", question = text(row[3]) ?? "", index = text(row[2]) ?? "";
-    if (!formCode || !siteCode || !answer || siteCode.includes(",") || !question) continue;
+    if (!formCode || !answer || !question) continue;
     const topic = siteTopic(group, question);
-    if (!topic) continue;
+    if (!topic || (topic !== "EJECUCION" && (!siteCode || /[,;]/.test(siteCode)))) continue;
     answers.set(JSON.stringify([formCode, group, index]), { formCode, siteCode, siteName: text(row[6]) ?? "", topic, group: group.slice(0, 300), index: index.slice(0, 60), question: question.slice(0, 500), answer: answer.slice(0, 500), reportedAt: text(row[8])?.replace(" ", "T") ?? "" });
   }
   return [...answers.values()];

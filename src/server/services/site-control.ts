@@ -7,7 +7,7 @@ import { reconcileFuelLoads } from "@/lib/site-fuel-loads";
 import { attachFuelReviews } from "./fuel-review";
 import { siteCodeKey } from '@/lib/filters';
 import { sytexFormLink } from '@/lib/intra-transactions';
-import { isFormStartQuestion } from '@/lib/form-execution-date';
+import { isFormDateQuestion, isFormStartQuestion } from '@/lib/form-execution-date';
 
 /** One stored Sytex answer of the site control (sytex_site_answers). */
 export type StoredAnswer = { formCode: string; siteCode: string; siteName: string; topic: string; groupName: string; position: string; question: string; answer: string; reportedAt: string };
@@ -36,7 +36,7 @@ const repeat = (group: string) => group.match(/^\[#(\d+)\]/)?.[1] ?? "";
  * A report timestamp is explicitly marked as such; it must not pretend to be the physical load date.
  */
 export function fuelLoadsFromAnswers(rows: StoredAnswer[]): Omit<SiteFuelLoad, "project" | "link" | "origin">[] {
-  const executionDates = formExecutionDates(rows);
+  const dates = formExecutionDates(rows);
   const groups = new Map<string, StoredAnswer[]>();
   for (const row of rows) if (row.topic === "COMBUSTIBLE") { const key = JSON.stringify([row.formCode, row.siteCode, repeat(row.groupName)]); groups.set(key, [...(groups.get(key) ?? []), row]); }
   const hourmeters = new Map<string, StoredAnswer[]>(), amounts = new Map<string, number>();
@@ -71,7 +71,8 @@ export function fuelLoadsFromAnswers(rows: StoredAnswer[]): Omit<SiteFuelLoad, "
     const after = find((q) => /posterior|final|despues|salida/.test(q) && /nivel|porcentaje|%/.test(q));
     loads.push({
       id: "sytex:" + JSON.stringify([key, amount.groupName, amount.position]), formCode: first.formCode, siteCode: first.siteCode, siteName: first.siteName,
-      date: loadDate ?? executionDates.get(formSite) ?? null, dateBasis: loadDate ? "LOAD" : executionDates.has(formSite) ? "FORM_START" : "UNVERIFIED", reportedAt: fuelDate(first.reportedAt), liters,
+      ...(loadDate ? { date: loadDate, dateBasis: "LOAD" as const } : dates(first.formCode, first.siteCode)),
+      reportedAt: fuelDate(first.reportedAt), liters,
       fuel: find((q) => q.includes("tipo de combustible") || q.includes("combustible utilizado")),
       levelBefore: find((q) => (q.includes("nivel de combustible") || /inicial|antes|previo/.test(q) && /nivel|porcentaje/.test(q)) && !/posterior|final|despues/.test(q)),
       levelAfter: after,
@@ -82,14 +83,31 @@ export function fuelLoadsFromAnswers(rows: StoredAnswer[]): Omit<SiteFuelLoad, "
   return loads;
 }
 
-/** A conflicting start answer is not resolved by picking the last edit or an approval. */
+/** Look up dates declared in the same FO, respecting the sites on the answer when provided. */
 export function formExecutionDates(rows: StoredAnswer[]) {
-  const dates = new Map<string, Set<string>>();
-  for (const row of rows) if (siteCodeKey(row.siteCode) && !/[;,]/.test(row.siteCode) && isFormStartQuestion(row.question)) {
+  const bySite = new Map<string, { form: Set<string>; start: Set<string> }>();
+  for (const row of rows) {
+    const header = isFormDateQuestion(row.groupName ?? "", row.question);
+    if (!header && !isFormStartQuestion(row.question)) continue;
     const date = fuelDate(row.answer);
-    if (date) { const key = formSiteKey(row.formCode, row.siteCode); dates.set(key, new Set([...(dates.get(key) ?? []), date])); }
+    if (!date) continue;
+    const sites = row.siteCode.split(/[,;]/).map(siteCodeKey).filter(Boolean);
+    for (const site of sites.length ? sites : [""]) {
+      const key = formSiteKey(row.formCode, site);
+      const values = bySite.get(key) ?? { form: new Set<string>(), start: new Set<string>() };
+      (header ? values.form : values.start).add(date);
+      bySite.set(key, values);
+    }
   }
-  return new Map([...dates].filter(([, values]) => values.size === 1).map(([key, values]) => [key, [...values][0]]));
+  return (formCode: string, siteCode: string): Pick<SiteFuelLoad, "date" | "dateBasis"> => {
+    const site = bySite.get(formSiteKey(formCode, siteCode));
+    const shared = bySite.get(formSiteKey(formCode, ""));
+    const form = new Set([...site?.form ?? [], ...shared?.form ?? []]);
+    const start = new Set([...site?.start ?? [], ...shared?.start ?? []]);
+    if (form.size === 1) return { date: [...form][0], dateBasis: "FORM_DATE" };
+    if (start.size === 1) return { date: [...start][0], dateBasis: "FORM_START" };
+    return { date: null, dateBasis: "UNVERIFIED" };
+  };
 }
 
 function fuelDate(value: string | null): string | null {
@@ -120,9 +138,8 @@ export function ecpFuelFromSupplies(supplies: FormSupply[], tasks: { code: strin
       !/^(?:diesel|gasoil)\b/.test(description) || /filtro|aceite|bidon|envase|capacidad|comprad|solicitad/.test(description)) return [];
     const liters = answerNumber(item.quantity), siteCode = task.siteCode.trim().toUpperCase();
     if (!liters || liters <= 0 || !siteCode || siteCode.includes(",")) return [];
-    const date = dates.get(formSiteKey(item.formCode, siteCode)) ?? null;
     return [{ id: "sytex-supply:" + JSON.stringify([item.formCode, item.groupName, item.position]), formCode: item.formCode,
-      siteCode, siteName: task.siteName, project: task.project, date, dateBasis: date ? "FORM_START" as const : "UNVERIFIED" as const,
+      siteCode, siteName: task.siteName, project: task.project, ...dates(item.formCode, siteCode),
       liters, fuel: item.description, levelBefore: null, levelAfter: null, hourmeter: null, origin: "ECP",
       evidence: "SUPPLY_DECLARATION" as const, source: "Sytex" as const, link: links.get(item.formCode) ?? null }];
   });
@@ -223,8 +240,7 @@ export async function siteControl(actor: OperationsActor): Promise<SiteControl> 
   const executionDates = formExecutionDates(answers);
   const fromN8n: SiteFuelLoad[] = legacy.map((r) => {
     const siteCode = (r.codigo_sitio ?? "").trim().toUpperCase();
-    const date = executionDates.get(formSiteKey(r.formulario, siteCode)) ?? null;
-    return { id: "n8n:" + r.id.toString(), formCode: r.formulario, siteCode, siteName: r.nombre_sitio ?? "", project: projectOf(r.formulario, siteCode), date, dateBasis: date ? 'FORM_START' as const : 'UNVERIFIED' as const, reportedAt: r.fecha_evento?.toISOString() ?? null, liters: r.litros_cargados === null ? null : Number(r.litros_cargados), fuel: r.combustible, levelBefore: r.nivel_antes?.toString() ?? null, levelAfter: r.nivel_final?.toString() ?? null, hourmeter: r.horometro?.toString() ?? null, origin: r.origen, source: "n8n" as const, link: link.get(r.formulario) ?? null };
+    return { id: "n8n:" + r.id.toString(), formCode: r.formulario, siteCode, siteName: r.nombre_sitio ?? "", project: projectOf(r.formulario, siteCode), ...executionDates(r.formulario, siteCode), reportedAt: r.fecha_evento?.toISOString() ?? null, liters: r.litros_cargados === null ? null : Number(r.litros_cargados), fuel: r.combustible, levelBefore: r.nivel_antes?.toString() ?? null, levelAfter: r.nivel_final?.toString() ?? null, hourmeter: r.horometro?.toString() ?? null, origin: r.origen, source: "n8n" as const, link: link.get(r.formulario) ?? null };
   });
   const declared = ecpFuelFromSupplies(supplies, c.tasks, answers, link);
   const fuel = await attachFuelReviews(reconcileFuelLoads([...fromSytex, ...fromN8n, ...declared].filter((load) => visible(load.project))));

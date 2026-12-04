@@ -29,6 +29,18 @@ describe('estados de descarga de combustible', () => {
       .toMatchObject({ status: 'downloaded', excel: 100, pending: 0 });
   });
 
+  it('filtra por el listado sin confundir una factura rechazada con una carga ausente', () => {
+    const linked = { ...load, link: 'https://fv.sytex.io/d/f/00000000-0000-4000-8000-000000000001' };
+    const rejected = { ...move, downloaded: false, status: 'Rechazado' };
+    expect(fuelDischarge(linked, [], true, false).listing).toBe('unlisted');
+    expect(fuelDischarge(linked, [rejected], true, false).listing).toBe('listed');
+    expect(fuelDischarge({ ...linked, downloadReview: ok }, [move, rejected], true, false).listing).toBe('partial');
+    expect(fuelDischarge(linked, [move, { ...move, used: 60 }], true, false).listing).toBe('downloaded');
+    expect(fuelDischarge(linked, [], false, false).listing).toBe('unknown');
+    expect(fuelDischarge(linked, [], true, true).listing).toBe('unknown');
+    expect(fuelDischarge(load, [], true, false).listing).toBe('unknown');
+  });
+
   it('refleja el OK manual sin inventar litros en el listado', () => {
     expect(fuelDischarge({ ...load, downloadReview: ok }, [move], true, false))
       .toMatchObject({ status: 'manual', excel: 40, pending: null });

@@ -112,7 +112,7 @@ export function SiteControlView() {
   return <section className={s.app}>
     <header className={s.heading}><div><span className={s.kicker}>Service de grupos, filtros de aire y cargas de combustible</span><h1>Control de sitios</h1></div>
       <button onClick={() => { setLoading(true); setRevision((v) => v + 1); }} disabled={loading}>{loading ? "Actualizando…" : "Actualizar datos"}</button></header>
-    <ZoneFilter state={zones} dates={{ label: "Fecha de realización", hint: "Combustible: fecha específica de carga o inicio de tareas informado en el FO. La aprobación y la última edición no se usan como fecha del trabajo. Los services conservan su fecha informada y los vencimientos se calculan a hoy." }} />
+    <ZoneFilter state={zones} dates={{ label: "Fecha de realización", hint: "Combustible: fecha específica de carga, fecha del FO o inicio de tareas informado en el FO. La aprobación y la última edición no se usan como fecha del trabajo. Los services conservan su fecha informada y los vencimientos se calculan a hoy." }} />
     <div className={c.siteFilter}>
       <label className={c.siteSearch}>Sitio
         <input list="site-control-sites" value={query} placeholder="Código o nombre del sitio" onChange={(e) => { const v = e.target.value; if (v.includes(" · ") && allSites.some((r) => v.startsWith(r.siteCode + " · "))) addSite(v); else setQuery(v); }} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); const match = allSites.find((r) => fold(r.siteCode) === term) ?? (sites.length === 1 ? sites[0] : null); if (match) addSite(match.siteCode); } }} />
@@ -134,7 +134,7 @@ export function SiteControlView() {
       {tab === "service" && <Services rows={services} sites={sites} onOpen={setOpen} />}
       {tab === "air" && <AirFilters rows={sites} onOpen={setOpen} />}
       {tab === "fuel" && <>
-        <p className={s.note}>Una fila por carga, ordenada por realización: fecha de carga o inicio informado en el FO. No se usa la aprobación. Incluye preventivos, correctivos, ECP y otros orígenes sincronizados.</p>
+        <p className={s.note}>Una fila por carga, ordenada por realización: fecha de carga, fecha del FO o inicio informado en el FO. No se usa la aprobación. Incluye preventivos, correctivos, ECP y otros orígenes sincronizados.</p>
         <label className={c.undated}><input type="checkbox" checked={includeUndated} onChange={event => setIncludeUndated(event.target.checked)}/> Incluir cargas sin fecha en Sytex</label>
         <h2 className={c.subhead}>Litros controlados por operación</h2>
         <p className={s.note}>OK datos suma la carga al control por operación. OK descarga confirma que ya la descargaste.</p>
@@ -217,14 +217,18 @@ function FuelLoads({ rows, onOpen, onToggle, savingId="", intra }: {
   const [sort, setSort] = useState("newest");
   const ranked = rows.filter(load => {
     if (filter === "all") return true;
-    const { status } = fuelDischarge(load, intra?.bySource.get(load.id) ?? [], !!intra?.data?.report, !!intra?.reviewSources.has(load.id));
-    return filter === "pending" ? status === "pending" || status === "partial" : status === "review";
+    const { status, listing } = fuelDischarge(load, intra?.bySource.get(load.id) ?? [], !!intra?.data?.report, !!intra?.reviewSources.has(load.id));
+    return filter === "review" ? status === "review" : listing === filter;
   });
   const visible = sort === "oldest" ? [...ranked.filter(load => load.date).reverse(), ...ranked.filter(load => !load.date)] : ranked;
   return <>
     <div className={s.toolbar}>
       <label>Estado de descarga<select value={filter} onChange={event => setFilter(event.target.value)}>
-        <option value="all">Todas las cargas</option><option value="pending">Pendientes o parciales</option><option value="review">Para revisar</option>
+        <option value="all">Todas las cargas</option>
+        <option value="downloaded">Descargadas en su totalidad</option>
+        <option value="partial">Descargadas parcialmente</option>
+        <option value="unlisted">No figuran en el listado</option>
+        <option value="review">Para revisar</option>
       </select></label>
       <label>Orden<select value={sort} onChange={event => setSort(event.target.value)}>
         <option value="newest">Más recientes primero</option><option value="oldest">Más antiguas primero</option>
@@ -237,6 +241,7 @@ function FuelLoads({ rows, onOpen, onToggle, savingId="", intra }: {
       </td>
       <td data-label="Realización y origen"><strong>{load.date ? dateTime(load.date) : 'Sin fecha en Sytex'}</strong>
         <small>{load.origin || 'Sin origen'} · {load.evidence === "SUPPLY_DECLARATION" ? "Insumo declarado" : load.source}</small>
+        {load.dateBasis === "FORM_DATE" && <small>Fecha informada en el formulario</small>}
         {load.dateBasis === "FORM_START" && <small>Inicio informado en el formulario</small>}
         {load.possibleDuplicate && <small>Posible carga repetida · revisar</small>}
       </td>
