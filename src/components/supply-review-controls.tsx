@@ -12,7 +12,7 @@ export function SupplyReviewChoices({ inclusion, onInclusion, downloaded, onDown
     <fieldset disabled={disabled}><legend>¿Es incluido?</legend><div>
       {([['INCLUIDO', 'Incluido'], ['NO_INCLUIDO', 'No incluido'], ['PENDIENTE', 'Sin definir']] as const).map(([value, label]) => <button key={value} type="button" aria-pressed={inclusion === value} onClick={() => onInclusion(value)}>{label}</button>)}
     </div></fieldset>
-    {inclusion === 'INCLUIDO' && <fieldset disabled={disabled}><legend>¿Descargado en Intra?</legend><div>
+    {inclusion === 'NO_INCLUIDO' && <fieldset disabled={disabled}><legend>¿Descargado en Intra?</legend><div>
       <button type="button" aria-pressed={downloaded} onClick={() => onDownloaded(true)}>Sí, descargado</button>
       <button type="button" aria-pressed={!downloaded} onClick={() => onDownloaded(false)}>No, pendiente</button>
     </div></fieldset>}
@@ -39,7 +39,7 @@ export function SupplyBatchReview({ items, onSaved, onCancel }: { items: Materia
   }
   return <dialog ref={dialog} className={s.dialog} aria-label="Control múltiple de insumos" onCancel={event=>{event.preventDefault();if(!op.busy)onCancel();}}><h2>Factura y control múltiple</h2><form className={s.reviewForm} onSubmit={submit}>
     <p className={s.note}>Una factura para {items.length} insumos. Se guardan todos juntos o ninguno. Este control no modifica el stock oficial de Intra.</p>
-    <label>Número de factura compartida<input value={invoice} onChange={e => setInvoice(e.target.value)} maxLength={200} required={inclusion === 'INCLUIDO'} disabled={op.busy || confirming} placeholder="Ej.: 0001-00001234" /></label>
+    <label>Número de factura compartida<input value={invoice} onChange={e => setInvoice(e.target.value)} maxLength={200} required={inclusion === 'NO_INCLUIDO' && downloaded} disabled={op.busy || confirming} placeholder="Ej.: 0001-00001234" /></label>
     <SupplyReviewChoices inclusion={inclusion} onInclusion={setInclusion} downloaded={downloaded} onDownloaded={setDownloaded} disabled={op.busy || confirming} />
     <div className={s.batchPreview}>{items.map(item => <div key={item.key}><strong>{item.description || 'Insumo sin descripción'}</strong><small>{item.formulario} · {item.siteCode} · cantidad {item.quantity ?? 'sin informar'} · factura actual: {item.review?.invoiceNumber || 'sin factura'}</small>{item.changed && <span className={s.warning}>Cambió en Sytex: verificá la cantidad antes de guardar.</span>}</div>)}</div>
     {confirming && <p className={s.warning} role="status">Vas a reemplazar la clasificación, factura y estado de {items.length} insumos por los elegidos arriba. Se conservan notas y archivos. Confirmá para guardar.</p>}

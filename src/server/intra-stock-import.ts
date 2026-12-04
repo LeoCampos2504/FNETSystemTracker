@@ -14,13 +14,13 @@ const text = (v: unknown, max = 300) => {
   if (s.length > max) invalid();
   return s;
 };
-function number(v: unknown) {
+export function intraQuantity(v: unknown) {
   const s = typeof v === 'string' ? v.trim().replace(/\s/g, '') : '';
   const n = typeof v === 'number' ? v : s && /^\d+(?:[.,]\d+)*$/.test(s) ? Number(s.includes(',') ? s.replace(/\./g, '').replace(',', '.') : s) : NaN;
   if (!Number.isFinite(n) || n < 0 || n > 1e9 || Math.abs(n * 1000 - Math.round(n * 1000)) > 0.00001) invalid('INTRA_NUMBER_INVALID');
   return Math.round(n * 1000) / 1000;
 }
-function civilDate(value: unknown) {
+export function intraCivilDate(value: unknown) {
   let result: string;
   if (value instanceof Date && !Number.isNaN(value.getTime())) result = value.toISOString().slice(0, 10);
   else if (typeof value === 'number' && Number.isInteger(value) && value > 30000 && value < 80000) result = new Date(Date.UTC(1899, 11, 30) + value * 86400000).toISOString().slice(0, 10);
@@ -46,8 +46,8 @@ export function parseIntraRows(sheet: unknown[][]): IntraLine[] {
     const get = (h: string) => cells[labels.indexOf(h)];
     const scope = text(get('reg-zon-szon')), { operation, location } = intraScopeParts(scope);
     const base = {
-      date: civilDate(get('fecha')), invoice: text(get('factura')), supplier: text(get('proveedor')),
-      scope, operation, location, product: text(get('producto')), quantity: number(get('disponible')), net: number(get('monto neto')),
+      date: intraCivilDate(get('fecha')), invoice: text(get('factura')), supplier: text(get('proveedor')),
+      scope, operation, location, product: text(get('producto')), quantity: intraQuantity(get('disponible')), net: intraQuantity(get('monto neto')),
     };
     if (!base.invoice || !base.supplier || !base.product) invalid();
     // A changed quantity/product/invoice is a new source line: never move old usage onto it silently.
@@ -58,7 +58,7 @@ export function parseIntraRows(sheet: unknown[][]): IntraLine[] {
   return rows.map(r => ({ ...r, duplicate: (seen.get(r.id.split(':')[0]) ?? 0) > 1 }));
 }
 
-export function inspectIntraXlsx(bytes: Uint8Array) {
+export function inspectIntraXlsx(bytes: Uint8Array, rowLimit = 2020) {
   if (!bytes.length || bytes.length > INTRA_FILE_LIMIT) throw new SupplyError('INTRA_FILE_TOO_LARGE', 413);
   let expanded = 0, count = 0;
   const names = new Set<string>();
@@ -75,7 +75,7 @@ export function inspectIntraXlsx(bytes: Uint8Array) {
           xml.push(data);
           if (final) {
             const content = strFromU8(Buffer.concat(xml));
-            if (/<(?:\w+:)?f(?:\s|\/|>)/.test(content) || /<!DOCTYPE|<!ENTITY/i.test(content) || (content.match(/<(?:\w+:)?row(?:\s|>)/g)?.length ?? 0) > 2020) throw Error();
+            if (/<(?:\w+:)?f(?:\s|\/|>)/.test(content) || /<!DOCTYPE|<!ENTITY/i.test(content) || (content.match(/<(?:\w+:)?row(?:\s|>)/g)?.length ?? 0) > rowLimit) throw Error();
           }
         }
       };

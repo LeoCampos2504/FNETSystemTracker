@@ -41,7 +41,7 @@ export function intraTargets(fuel: SiteFuelLoad[], materials: Material[]): Intra
     description: r.fuel || 'Combustible', quantity: r.liters!, date: r.date ?? '', formCode: r.formCode, siteCode: r.siteCode,
   }));
   const supplies: IntraTarget[] = materials.flatMap(r => {
-    if (r.changed || r.missing || /^(?:gasoil|gas oil|diesel|nafta|combustible|carga de combustible)(?:\s|$)/.test(fold(r.description))) return [];
+    if (r.review?.classification === 'INCLUIDO' || r.changed || r.missing || /^(?:gasoil|gas oil|diesel|nafta|combustible|carga de combustible)(?:\s|$)/.test(fold(r.description))) return [];
     const quantity = r.review?.countedQuantity ?? r.quantity;
     if (!quantity || !/^\d+(?:\.\d{1,3})?$/.test(quantity) || !(Number(quantity) > 0) || Number(quantity) > 1e9 || r.review?.intraStatus === 'NO_CORRESPONDE') return [];
     const operations = [...new Set((r.review?.project ? [r.review.project] : r.projects).map(zoneCode))];

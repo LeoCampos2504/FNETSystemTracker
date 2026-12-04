@@ -5,7 +5,7 @@ import { operationalWorkbook } from './operations-xlsx';
 import { unzipSync,strFromU8 } from 'fflate';
 import type { SourceMaterial,MaterialReview } from '@/contracts/operations';
 const row:SourceMaterial={key:sourceIdentity('FO-26-1','[#1] Insumo','1.24A'),formulario:'FO-26-1',group:'[#1] Insumo',index:'1.24A',description:'Cable',quantity:'2',siteCode:'ST1',siteName:'Sitio',technician:'Técnico',image:null,imageDeclared:false,projects:['NON'],source:'Sytex · n8n',syncedAt:'2026-09-17T00:00:00.000Z',hash:'hash'};
-const review:MaterialReview={project:'NON',classification:'INCLUIDO',intraStatus:'DESCARGADO',invoiceNumber:'',countedQuantity:'2',intraQuantity:'2',notes:'',version:1,sourceHash:'hash',updatedAt:'',updatedBy:''};
+const review:MaterialReview={project:'NON',classification:'NO_INCLUIDO',intraStatus:'DESCARGADO',invoiceNumber:'',countedQuantity:'2',intraQuantity:'2',notes:'',version:1,sourceHash:'hash',updatedAt:'',updatedBy:''};
 describe('control de insumos',()=>{
  it('does not add quantities of repeated synchronizations',()=>{expect(mergeMaterials([row,{...row,quantity:'3',syncedAt:'2026-10-04T00:00:00.000Z'}])).toMatchObject([{quantity:'3'}]);});
  it('preserves two different groups and indices even with identical materials',()=>{expect(mergeMaterials([row,{...row,key:sourceIdentity('FO-26-1','[#2] Insumo','1.24B')}])).toHaveLength(2);});

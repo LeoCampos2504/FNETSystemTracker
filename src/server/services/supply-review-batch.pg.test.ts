@@ -28,7 +28,7 @@ beforeEach(async()=>{
     correctivos:empty,cotizaciones:empty,sytex_supply_form_contexts:empty,sytex_site_maintenance:empty,sytex_form_states:empty,sytex_form_links:empty,sytex_task_dates:empty,sytex_supply_import_items:empty,
     insumos:{findMany:async()=>[1,2].map(n=>({formulario:'FO-EX-'+n,grupo:'G',indice:'I',descripcion:'Material '+n,cantidad:String(n),sincronizado_el:new Date('2026-10-22')}))}};
 });
-async function inputs(){return (await materials(actor)).map(row=>supplyReviewInput(row,'INCLUIDO',true,'F-EXAMPLE'));}
+async function inputs(){return (await materials(actor)).map(row=>supplyReviewInput(row,'NO_INCLUIDO',true,'F-EXAMPLE'));}
 describe('atomic bulk supply control, actual SQL on synthetic in-memory data',()=>{
   it('saves the same invoice with each own quantity and author/event',async()=>{
     expect(await saveReviews(actor,await inputs())).toEqual({saved:2});

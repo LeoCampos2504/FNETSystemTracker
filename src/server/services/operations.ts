@@ -147,9 +147,7 @@ export async function history(actor:OperationsActor,requested:string[]){
  return rows.map(r=>({day:r.day.toISOString().slice(0,10),project:r.project,closedAt:r.closed_at.toISOString()}));
 }
 type ReviewRow={source_key:string;project:string;classification:string;intra_status:string;invoice_number:string;counted_quantity:Prisma.Decimal|null;intra_quantity:Prisma.Decimal|null;notes:string;source_hash:string;version:number;updated_at:Date;updated_by:string};
-/** Before the form asked "¿Es incluido?", typing an invoice marked the insumo as not included. Such a control (not included, nothing resolved in Intra) was never really decided, so it goes back to undefined. */
-export const decidedClassification=(classification:string,intraStatus:string)=>classification==='NO_INCLUIDO'&&intraStatus==='PENDIENTE'?'PENDIENTE':classification;
-const reviewContract=(r:ReviewRow):MaterialReview=>({project:r.project,classification:decidedClassification(r.classification,r.intra_status),intraStatus:r.intra_status,invoiceNumber:r.invoice_number,countedQuantity:r.counted_quantity?.toString()??null,intraQuantity:r.intra_quantity?.toString()??null,notes:r.notes,sourceHash:r.source_hash,version:r.version,updatedAt:r.updated_at.toISOString(),updatedBy:r.updated_by});
+const reviewContract=(r:ReviewRow):MaterialReview=>({project:r.project,classification:r.classification,intraStatus:r.intra_status,invoiceNumber:r.invoice_number,countedQuantity:r.counted_quantity?.toString()??null,intraQuantity:r.intra_quantity?.toString()??null,notes:r.notes,sourceHash:r.source_hash,version:r.version,updatedAt:r.updated_at.toISOString(),updatedBy:r.updated_by});
 async function taskSubZones(){try{return await getPrismaClient().sytex_task_dates.findMany({select:{code:true,subZone:true},orderBy:[{import:{importedAt:'asc'}},{id:'asc'}]});}catch{return [] as {code:string;subZone:string}[];}}
 export async function materials(actor:OperationsActor,requested:string[]=[]):Promise<Material[]>{
   const db=getPrismaClient(),c=await catalog(actor),projects=selectProjects(requested,c.projects),global=actor.allowed===null?c:await catalog({...actor,allowed:null});
@@ -213,11 +211,10 @@ function validateReview(actor:OperationsActor,input:ReviewInput,rows:Material[],
   if(input.intraStatus==='DESCARGADO'&&row.quantity===null)fail('QUANTITIES_DO_NOT_MATCH',422);
   if(input.intraStatus==='DESCARGADO'&&(input.countedQuantity===null||input.intraQuantity===null||Number(input.countedQuantity)!==Number(input.intraQuantity)||(row.quantity!==null&&Number(input.countedQuantity)!==Number(row.quantity))))fail('QUANTITIES_DO_NOT_MATCH',422);
   if(['DESCARGADO','NO_CORRESPONDE'].includes(input.intraStatus)&&input.classification==='PENDIENTE')fail('CLASSIFICATION_REQUIRED',422);
-  // An included insumo always carries its invoice number.
-  if(input.classification==='INCLUIDO'&&!input.invoiceNumber.trim())fail('INVOICE_NUMBER_REQUIRED',422);
-  if(input.intraStatus==='DESCARGADO'&&input.classification==='NO_INCLUIDO'&&!input.invoiceNumber.trim())fail('INVOICE_NUMBER_REQUIRED',422);
-  // A not-included insumo is not downloaded in Intra: it stays in the stock of the technician, and that is the reason.
-  if(input.intraStatus==='NO_CORRESPONDE'&&input.classification!=='NO_INCLUIDO'&&!input.notes.trim())fail('REASON_REQUIRED',422);
+  if (input.classification === 'INCLUIDO' && input.intraStatus !== 'NO_CORRESPONDE') fail('INTRA_CONTRACT_RULE', 422);
+  if (input.classification !== 'INCLUIDO' && input.intraStatus === 'NO_CORRESPONDE') fail('INTRA_CONTRACT_RULE', 422);
+  if (input.classification === 'PENDIENTE' && input.intraStatus !== 'PENDIENTE') fail('CLASSIFICATION_REQUIRED', 422);
+  if (['DESCARGADO', 'PARCIAL'].includes(input.intraStatus) && !input.invoiceNumber.trim()) fail('INVOICE_NUMBER_REQUIRED', 422);
 }
 async function writeReview(tx:Db,actor:OperationsActor,input:ReviewInput){
     await tx.$executeRaw`INSERT INTO ops_supply_reviews(source_key,project,source_hash,updated_by) VALUES (${input.key},${input.project},${input.sourceHash},${actor.user.id}::uuid) ON CONFLICT DO NOTHING`;

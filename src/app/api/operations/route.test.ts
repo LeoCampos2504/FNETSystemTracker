@@ -4,7 +4,7 @@ vi.mock('@/server/operations-http',()=>({requireOperationsSession:mocks.session}
 vi.mock('@/server/services/operations',()=>({saveReviews:mocks.saveReviews}));
 import {POST} from './route';
 const url='http://localhost:3001/api/operations';
-const review={key:'EXAMPLE',project:'TEST',classification:'INCLUIDO',intraStatus:'DESCARGADO',invoiceNumber:'F',countedQuantity:'1',intraQuantity:'1',notes:'',version:0,sourceHash:'a'.repeat(64)};
+const review={key:'EXAMPLE',project:'TEST',classification:'NO_INCLUIDO',intraStatus:'DESCARGADO',invoiceNumber:'F',countedQuantity:'1',intraQuantity:'1',notes:'',version:0,sourceHash:'a'.repeat(64)};
 const request=(body:unknown,origin='http://localhost:3001')=>new Request(url,{method:'POST',headers:{origin,'content-type':'application/json'},body:JSON.stringify(body)});
 beforeEach(()=>{vi.clearAllMocks();mocks.session.mockResolvedValue({ok:true,actor:{user:{id:'test'}}});mocks.saveReviews.mockResolvedValue({saved:1});});
 describe('bulk review HTTP boundary',()=>{

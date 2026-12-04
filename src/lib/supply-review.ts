@@ -6,9 +6,9 @@ export type SupplyChoice = 'PENDIENTE' | 'INCLUIDO' | 'NO_INCLUIDO';
 export function supplyReviewInput(item: Material, classification: SupplyChoice, downloaded: boolean, invoiceNumber: string) {
   const project = materialProject(item);
   if (!project) throw new Error('Asigná el proyecto en el detalle antes de seleccionar este insumo.');
-  if (classification === 'INCLUIDO' && !invoiceNumber.trim()) throw new Error('Ingresá el número de factura.');
-  if (classification === 'INCLUIDO' && downloaded && item.quantity === null) throw new Error('Falta la cantidad de Sytex. Revisá el insumo individualmente antes de confirmar la descarga.');
-  const intraStatus = classification === 'NO_INCLUIDO' ? 'NO_CORRESPONDE' : classification === 'INCLUIDO' && downloaded ? 'DESCARGADO' : 'PENDIENTE';
+  if (classification === 'NO_INCLUIDO' && downloaded && !invoiceNumber.trim()) throw new Error('Ingresá el número de factura.');
+  if (classification === 'NO_INCLUIDO' && downloaded && item.quantity === null) throw new Error('Falta la cantidad de Sytex. Revisá el insumo individualmente antes de confirmar la descarga.');
+  const intraStatus = classification === 'INCLUIDO' ? 'NO_CORRESPONDE' : classification === 'NO_INCLUIDO' && downloaded ? 'DESCARGADO' : 'PENDIENTE';
   return { key: item.key, project, classification, intraStatus, invoiceNumber: invoiceNumber.trim(),
     countedQuantity: intraStatus === 'DESCARGADO' ? item.quantity : item.review?.countedQuantity ?? null,
     intraQuantity: intraStatus === 'DESCARGADO' ? item.quantity : null, notes: item.review?.notes ?? '',
