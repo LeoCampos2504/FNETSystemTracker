@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { IntraTransaction, IntraTransactionResult } from '@/contracts/intra-transactions';
 import { fold } from '@/lib/filters';
 import { milli } from '@/lib/intra-stock';
@@ -38,20 +38,27 @@ export function useIntraTransactions(kind: Kind, enabled: boolean, sourceVersion
       .catch(cause => { if (active) { setData(null); setError(cause.message); } });
     return () => { active = false; };
   }, [kind, enabled, revision, sourceVersion]);
-  const bySource = useMemo(() => {
-    const groups = new Map<string, IntraTransaction[]>();
+  const { bySource, byFormEvidence } = useMemo(() => {
+    const bySource = new Map<string, IntraTransaction[]>();
+    const byFormEvidence = new Map<string, IntraTransaction[]>();
     for (const row of data?.report?.rows ?? []) {
       const link = data?.links[row.row];
-      if (!link) continue;
-      const group = groups.get(link.id) ?? [];
-      group.push(row);
-      groups.set(link.id, group);
+      if (link) {
+        const group = bySource.get(link.id) ?? [];
+        group.push(row);
+        bySource.set(link.id, group);
+      }
+      for (const id of data?.formEvidence?.[row.row] ?? []) {
+        const group = byFormEvidence.get(id) ?? [];
+        group.push(row);
+        byFormEvidence.set(id, group);
+      }
     }
-    return groups;
+    return { bySource, byFormEvidence };
   }, [data]);
   const balances = useMemo(() => invoiceBalances(data?.report?.rows ?? []), [data]);
   const reviewSources = useMemo(() => new Set(data?.reviewSources ?? []), [data]);
-  return { data, error, bySource, balances, reviewSources, refresh: () => setRevision(n => n + 1) };
+  return { data, error, bySource, byFormEvidence, balances, reviewSources, refresh: () => setRevision(n => n + 1) };
 }
 
 type Transactions = ReturnType<typeof useIntraTransactions>;
@@ -89,7 +96,7 @@ export function IntraEvidenceCell({ rows, expected, available, balances, stock, 
   </div>;
 }
 
-export function IntraTransactionControl({ control }: { control: Transactions }) {
+export function IntraTransactionControl({ control, inline = false }: { control: Transactions; inline?: boolean }) {
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [query, setQuery] = useState('');
@@ -97,10 +104,12 @@ export function IntraTransactionControl({ control }: { control: Transactions }) 
   const [page, setPage] = useState(1);
   const op = useOperation();
   const { data, balances } = control;
+  const panel = useRef<HTMLDetailsElement>(null);
   const [opened, setOpened] = useState(false);
   const rows = data?.report?.rows ?? [];
+  const [showMovements, setShowMovements] = useState(false);
   const ambiguous = new Set(data?.ambiguous ?? []);
-  const filtered = opened ? rows.filter(row => {
+  const filtered = opened && (!inline || showMovements) ? rows.filter(row => {
     const found = data?.links[row.row];
     return (!filter || (filter === 'review' ? !found : filter === 'downloaded' ? row.downloaded : !row.downloaded))
       && fold([row.invoice, row.product, row.site, row.cell, row.scope, found?.formCode, row.status].join(' ')).includes(fold(query));
@@ -125,13 +134,14 @@ export function IntraTransactionControl({ control }: { control: Transactions }) 
       else {
         setPreview(null);
         control.refresh();
+        if (inline && panel.current) panel.current.open = false;
         op.setSuccess(result.saved ? 'Listado guardado. Actualizando el cruce con Sytex.' : 'Este listado ya estaba guardado.');
       }
     });
   }
 
-  return <details className={s.card} onToggle={event => setOpened(event.currentTarget.open)}>
-    <summary><strong>Listado de transacciones de Intra</strong>{data?.report && ` · ${rows.length} movimientos · ${data.report.fileName}`}</summary>
+  return <details className={s.card} ref={panel} onToggle={event => setOpened(event.currentTarget.open)}>
+    <summary><strong>{inline ? 'Importar listado de Intra' : 'Listado de transacciones de Intra'}</strong>{data?.report && ` · ${data.report.fileName}`}</summary>
     <p className={s.note}>Importá el Excel para ver facturas, cantidades y estados. Se muestra el último listado guardado. Una fila ausente solo indica que no está en ese archivo.</p>
     <div className={s.toolbar}>
       <label>Archivo XLSX<input type="file" accept=".xlsx" disabled={op.busy} onChange={event => { setFile(event.target.files?.[0] ?? null); setPreview(null); }}/></label>
@@ -140,7 +150,8 @@ export function IntraTransactionControl({ control }: { control: Transactions }) 
     </div>
     {preview && <p>{preview.count} movimientos · {preview.fuel} de combustible · {preview.downloaded} figuran descargados · {preview.duplicates} renglones repetidos para revisar. <button className={s.primary} type="button" disabled={op.busy} onClick={() => upload('import')}>Guardar listado</button></p>}
     <Feedback error={op.error || control.error} success={op.success}/>
-    {opened && data?.report && <>
+    {inline && data?.report && <button type="button" aria-expanded={showMovements} onClick={() => setShowMovements(value => !value)}>{showMovements ? 'Ocultar' : 'Ver'} movimientos del Excel</button>}
+    {opened && data?.report && (!inline || showMovements) && <>
       <div className={s.toolbar}>
         <label>Buscar<input value={query} placeholder="Factura, sitio, producto o FO" onChange={event => { setQuery(event.target.value); setPage(1); }}/></label>
         <label>Estado<select value={filter} onChange={event => { setFilter(event.target.value); setPage(1); }}>

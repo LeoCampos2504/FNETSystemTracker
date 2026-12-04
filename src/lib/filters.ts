@@ -12,6 +12,8 @@ export type ZoneSelection = { places: string[]; type: string };
 export type DateRange = { from: string; to: string };
 
 export const fold = (value: string) => value.normalize("NFD").replace(/[̀-ͯ]/g, "").trim().toLowerCase().replace(/\s+/g, " ");
+/** Sytex and Intra can pad the numeric part of a site identifier differently. */
+export const siteCodeKey = (value: string) => value.trim().toUpperCase().replace(/^([A-Z]+)0+(?=\d+$)/, '$1');
 export const placeKey = (zone: string, subZone?: string) => subZone === undefined ? zone : zone + "|" + subZone;
 export const placeZone = (place: string) => place.split("|")[0];
 /** "NOA - MPC Mantenimiento…" → "NOA". */
