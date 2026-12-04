@@ -112,8 +112,9 @@ export function formExecutionDates(rows: StoredAnswer[]) {
 
 function fuelDate(value: string | null): string | null {
   if (!value) return null;
-  const local = value.trim().replace(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/, (_, d: string, m: string, y: string) => [y, m.padStart(2, "0"), d.padStart(2, "0")].join("-"))
-    .replace(/\s+(?:a las\s+)?(?=\d{1,2}:)/i, "T").replace(/T(\d):/, "T0$1:");
+  const local = value.trim().replace(/^(\d{1,2})([-/])(\d{1,2})\2(\d{4})/, (_, d: string, _separator: string, m: string, y: string) => [y, m.padStart(2, "0"), d.padStart(2, "0")].join("-"))
+    .replace(/\s+(?:a las\s+)?(?=\d{1,2}:)/i, "T").replace(/T(\d):/, "T0$1:")
+    .replace(/(T\d{2}:\d{2}:\d{2}\.\d{3})\d+/, "$1");
   if (!/^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/.test(local)) return null;
   const civil = local.slice(0, 10);
   try {
@@ -172,16 +173,21 @@ export function serviceReportsFromAnswers(rows: StoredAnswer[], supplies: FormSu
   return reports;
 }
 
-/** Only the newest import of each form counts: an older download of the same form is replaced, not added. */
-function newestPerForm<T extends { formCode: string; importedAt: Date }>(rows: T[]) {
+/** Keep the newest import of each form or answer group. */
+function newestPerForm<T extends { formCode: string; importedAt: Date }>(rows: T[], keyOf: (row: T) => string = row => row.formCode) {
   const newest = new Map<string, number>();
-  for (const row of rows) newest.set(row.formCode, Math.max(newest.get(row.formCode) ?? 0, row.importedAt.getTime()));
-  return rows.filter((row) => row.importedAt.getTime() === newest.get(row.formCode));
+  for (const row of rows) {
+    const key = keyOf(row);
+    newest.set(key, Math.max(newest.get(key) ?? 0, row.importedAt.getTime()));
+  }
+  return rows.filter(row => row.importedAt.getTime() === newest.get(keyOf(row)));
 }
 
 async function storedAnswers() {
     const rows = await getPrismaClient().sytex_site_answers.findMany({ include: { import: { select: { importedAt: true } } } });
-    return newestPerForm(rows.map((row) => ({ ...row, importedAt: row.import.importedAt })));
+    // The latest download of measurements is independent of the latest explicit date of the FO.
+    return newestPerForm(rows.map(row => ({ ...row, importedAt: row.import.importedAt })),
+      row => JSON.stringify([row.formCode, row.topic === "EJECUCION"]));
 }
 
 /** Insumos of every form, newest download per form, plus the n8n insumo table for forms not synchronized yet. */
@@ -247,7 +253,7 @@ export async function siteControl(actor: OperationsActor): Promise<SiteControl> 
 
   const serviceDate = new Map(facts.filter((f) => f.kind === "SERVICE_GE").map((f) => [f.formCode, f.lastDate.toISOString().slice(0, 10)]));
   const reportedAt = new Map<string, string>();
-  for (const a of answers) if (a.reportedAt > (reportedAt.get(a.formCode) ?? "")) reportedAt.set(a.formCode, a.reportedAt);
+  for (const a of answers) if (a.topic !== "EJECUCION" && a.reportedAt > (reportedAt.get(a.formCode) ?? "")) reportedAt.set(a.formCode, a.reportedAt);
   const services: SiteServiceReport[] = serviceReportsFromAnswers(answers, supplies)
     .map((r) => ({ ...r, project: projectOf(r.formCode, r.siteCode), link: link.get(r.formCode) ?? null, date: (r.serviceDone ? day(reportedAt.get(r.formCode)) : serviceDate.get(r.formCode)) ?? day(reportedAt.get(r.formCode)) }))
     .filter((r) => visible(r.project)).sort((a, b) => (b.date ?? "").localeCompare(a.date ?? ""));

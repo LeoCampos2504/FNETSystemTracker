@@ -260,11 +260,13 @@ async function dropSupersededRows(importId: string) {
       WHERE prior.import_id = batch.id AND batch.file_name = ${SYNC_SOURCE_NAME} AND batch.id <> ${importId}::uuid
         AND fresh.import_id = ${importId}::uuid AND fresh.code = prior.code`;
   } catch { /* table not created yet */ }
-  // Site control answers: the newest synchronization of a form replaces everything older of that form.
+  // Measurements and explicit FO dates replace their own prior batch when supplied.
   try {
     await db.$executeRaw`DELETE FROM sytex_site_answers prior USING sytex_supply_imports batch
       WHERE prior.import_id = batch.id AND batch.file_name = ${SYNC_SOURCE_NAME} AND batch.id <> ${importId}::uuid
-        AND EXISTS (SELECT 1 FROM sytex_site_answers fresh WHERE fresh.import_id = ${importId}::uuid AND fresh.form_code = prior.form_code)`;
+        AND EXISTS (SELECT 1 FROM sytex_site_answers fresh JOIN sytex_supply_imports incoming ON incoming.id = fresh.import_id
+        WHERE fresh.import_id = ${importId}::uuid AND incoming.imported_at > batch.imported_at
+          AND fresh.form_code = prior.form_code AND (fresh.topic = 'EJECUCION') = (prior.topic = 'EJECUCION'))`;
   } catch { /* table not created yet */ }
 }
 
