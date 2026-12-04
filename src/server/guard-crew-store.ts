@@ -8,9 +8,9 @@ import { SupplyError } from '@/server/services/supply-control';
 /** All statements are constant SQL with bound parameters. Mutations MUST run inside one transaction. */
 export type CrewDb = { query<T>(sql: string, values?: unknown[]): Promise<T[]> };
 export type CrewAccess = { actorId: string; admin: boolean; ctic: boolean; zones: string[]; technicians: string[] };
-export type CrewCreate = { requestKey: string; zone: string; technicians: string[]; startAt: string; endAt: string; legacyIds: string[] };
+export type CrewCreate = { requestKey: string; zone: string; subZone?: string; technicians: string[]; startAt: string; endAt: string; legacyIds: string[] };
 export type CrewReplace = { requestKey: string; id: string; version: number; outgoing: string; incoming: string; effectiveAt: string; reason: string };
-type Header = { id: string; zone: string; start_at: Date; end_at: Date; initial_technicians: string[]; legacy_ids: string[]; version: number; cancelled: boolean; request_key: string; request_hash: string; created_by: string };
+type Header = { id: string; zone: string; sub_zone?: string; start_at: Date; end_at: Date; initial_technicians: string[]; legacy_ids: string[]; version: number; cancelled: boolean; request_key: string; request_hash: string; created_by: string };
 type Change = { id: string; guard_id: string; effective_at: Date; before_technicians: string[]; after_technicians: string[]; actor_id: string; recorded_at: Date; reason: string; request_key: string; request_hash: string };
 const fail = (code: string, status = 409): never => { throw new SupplyError(code, status); };
 const iso = (value: Date) => new Date(value).toISOString();
@@ -47,7 +47,7 @@ export async function readCrews(db: CrewDb, access: CrewAccess, from: string, to
   return visible.map(h => {
     const events = changes.filter(c => c.guard_id === h.id);
     const { segments } = buildGuardSegments(h.id, iso(h.start_at), iso(h.end_at), h.initial_technicians, events.map(c => ({ at: iso(c.effective_at), technicianIds: c.after_technicians, actorUserId: c.actor_id, reason: c.reason })));
-    return { id: h.id, zone: h.zone, startAt: iso(h.start_at), endAt: iso(h.end_at), initialTechnicians: h.initial_technicians, version: h.version, cancelled: h.cancelled, legacyIds: h.legacy_ids, segments: segments.map(s => ({ startAt: s.startAt, endAt: s.endAt, technicians: s.technicianIds })), changes: events.map(c => ({ id: c.id, effectiveAt: iso(c.effective_at), before: c.before_technicians, after: c.after_technicians, actorId: c.actor_id, recordedAt: iso(c.recorded_at), reason: c.reason })) };
+    return { id: h.id, zone: h.zone, subZone: h.sub_zone ?? '', startAt: iso(h.start_at), endAt: iso(h.end_at), initialTechnicians: h.initial_technicians, version: h.version, cancelled: h.cancelled, legacyIds: h.legacy_ids, segments: segments.map(s => ({ startAt: s.startAt, endAt: s.endAt, technicians: s.technicianIds })), changes: events.map(c => ({ id: c.id, effectiveAt: iso(c.effective_at), before: c.before_technicians, after: c.after_technicians, actorId: c.actor_id, recordedAt: iso(c.recorded_at), reason: c.reason })) };
   });
 }
 const lock = (db: CrewDb) => db.query('SELECT 1 FROM (SELECT pg_advisory_xact_lock(680250134141)) AS guard_lock');
@@ -61,7 +61,7 @@ async function assertNoConflict(db: CrewDb, candidate: GuardCrew) {
   for (const other of others.filter(o => o.id !== candidate.id && !o.cancelled)) {
     for (const a of candidate.segments) for (const b of other.segments) {
       if (Date.parse(a.startAt) < Date.parse(b.endAt) && Date.parse(b.startAt) < Date.parse(a.endAt) &&
-        (candidate.zone === other.zone || a.technicians.some(t => b.technicians.some(u => normalizeName(t) === normalizeName(u))))) fail('GUARD_OVERLAP');
+        a.technicians.some(t => b.technicians.some(u => normalizeName(t) === normalizeName(u)))) fail('GUARD_OVERLAP');
     }
   }
   const legacy = await db.query<{ id: string; technician: string; date_from: Date; date_to: Date }>(
@@ -76,6 +76,8 @@ async function assertNoConflict(db: CrewDb, candidate: GuardCrew) {
 }
 export async function createCrewInTransaction(db: CrewDb, access: CrewAccess, input: CrewCreate) {
   authorize(access, input.zone);
+  const subZone = input.subZone?.trim().replace(/\s+/g, ' ') ?? '';
+  if (subZone.length > 100 || (input.subZone !== undefined && !subZone)) fail('GUARD_SUBZONE_INVALID', 422);
   const technicians = pair(access, input.technicians), startAt = guardInstant(input.startAt), endAt = guardInstant(input.endAt);
   if (!access.zones.includes(input.zone) || Date.parse(endAt) <= Date.parse(startAt) || Date.parse(endAt) - Date.parse(startAt) > 92 * 86400000 || [startAt, endAt].some(t => operationalDateTimeToInput(t).slice(11) !== '08:00')) fail('GUARD_PERIOD_INVALID', 422);
   if (![0, 2].includes(input.legacyIds.length) || new Set(input.legacyIds).size !== input.legacyIds.length) fail('GUARD_LEGACY_INVALID', 422);
@@ -92,7 +94,10 @@ export async function createCrewInTransaction(db: CrewDb, access: CrewAccess, in
   const id = randomUUID();
   await assertNoConflict(db, { id, zone: input.zone, startAt, endAt, initialTechnicians: technicians, version: 1, cancelled: false, legacyIds: input.legacyIds, changes: [], segments: [{ startAt, endAt, technicians }] });
   await db.query('INSERT INTO ops_guard_crews(id,zone,start_at,end_at,initial_technicians,legacy_ids,request_key,request_hash,created_by) VALUES ($1::uuid,$2,$3::timestamptz,$4::timestamptz,$5::jsonb,$6::jsonb,$7::uuid,$8,$9::uuid) RETURNING id', [id, input.zone, startAt, endAt, JSON.stringify(technicians), JSON.stringify(input.legacyIds), input.requestKey, requestHash, access.actorId]);
-  await event(db, access, id, 'GUARD_CREW_CREATED', { ...input, startAt, endAt, technicians });
+  if (subZone) {
+    await db.query('UPDATE ops_guard_crews SET sub_zone=$2 WHERE id=$1::uuid RETURNING id', [id, subZone]);
+  }
+  await event(db, access, id, 'GUARD_CREW_CREATED', { ...input, subZone, startAt, endAt, technicians });
   return { id, alreadySaved: false };
 }
 export async function replaceCrewInTransaction(db: CrewDb, access: CrewAccess, input: CrewReplace) {

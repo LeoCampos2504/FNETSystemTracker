@@ -1,0 +1,62 @@
+.calendar {
+  --worked-bg: color-mix(in srgb, var(--green) 16%, var(--surface));
+  --worked-line: color-mix(in srgb, var(--green) 62%, var(--line));
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  padding: clamp(12px, 2.5vw, 22px);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--surface);
+  color: var(--ink);
+}
+.header { display: flex; justify-content: space-between; align-items: end; gap: 12px 24px; flex-wrap: wrap; }
+.calendar h2, .calendar h3, .calendar p { margin: 0; }
+.calendar h2 { font-size: clamp(17px, 3vw, 21px); font-weight: 700; }
+.calendar p { color: var(--muted); font-size: 13px; }
+.field { display: grid; gap: 4px; width: min(100%, 260px); font-weight: 650; }
+.field select { min-width: 0; padding: 6px 10px; border: 1px solid var(--line); color: var(--ink); }
+.navigation, .legend { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.navigation strong { min-width: 130px; text-align: center; text-transform: capitalize; }
+.navigation button {
+  display: inline-grid;
+  min-height: 36px;
+  min-width: 36px;
+  place-items: center;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-soft);
+  color: var(--ink);
+}
+.legend { color: var(--muted); font-size: 12px; gap: 6px 15px; }
+.legend span { display: inline-flex; align-items: center; gap: 5px; }
+.legend i { width: 12px; height: 12px; border: 1px solid var(--line); border-radius: 3px; }
+.grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: clamp(3px, 0.7vw, 8px); }
+.weekday { text-align: center; color: var(--muted); font-size: 12px; font-weight: 650; }
+.day {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-content: start;
+  align-items: center;
+  min-width: 0;
+  min-height: clamp(41px, 6vw, 68px);
+  padding: clamp(3px, 1vw, 10px);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-soft);
+  color: var(--ink);
+  text-align: left;
+}
+.day:hover, .navigation button:hover { border-color: var(--brand); }
+.worked, .legend .worked { border-color: var(--worked-line); background: var(--worked-bg); }
+.planned, .legend .planned { border: 1px dashed var(--brand); background: var(--brand-tint); }
+.day[aria-pressed='true'] { box-shadow: inset 0 0 0 2px var(--brand); }
+.day[aria-current='date'] strong { text-decoration: underline; text-underline-offset: 3px; }
+.mark { color: var(--ink); font-size: 10px; }
+.holiday { grid-column: 1 / -1; overflow: hidden; text-overflow: ellipsis; color: var(--muted); font-size: 10px; }
+.detail { display: grid; gap: 7px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-soft); }
+.detail ul { display: grid; gap: 5px; margin: 0; padding: 0; list-style: none; }
+.detail li { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 3px 12px; }
+.detail li span { color: var(--muted); }
+.calendar .note { font-size: 12px; }

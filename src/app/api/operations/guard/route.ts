@@ -11,7 +11,7 @@ const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Argent
 const text = z.string().trim().min(1).max(200);
 const localTime = z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/);
 const schema = z.discriminatedUnion('action', [
-  z.object({ action: z.literal('addCrew'), requestKey: z.string().uuid(), zone: text, technicians: z.array(text).length(2), startAt: localTime, endAt: localTime, legacyIds: z.array(z.string().uuid()).max(2).default([]) }).strict(),
+  z.object({ action: z.literal('addCrew'), requestKey: z.string().uuid(), zone: text, subZone: z.string().trim().max(100).optional(), technicians: z.array(text).length(2), startAt: localTime, endAt: localTime, legacyIds: z.array(z.string().uuid()).max(2).default([]) }).strict(),
   z.object({ action: z.literal('replaceCrew'), requestKey: z.string().uuid(), id: z.string().uuid(), version: z.number().int().positive(), outgoing: text, incoming: text, effectiveAt: localTime, reason: z.string().trim().min(1).max(500) }).strict(),
   z.object({ action: z.literal('addPeriod'), technician: text, from: daySchema, to: daySchema }).strict(),
   z.object({ action: z.literal('updatePeriod'), id: z.string().uuid(), technician: text, from: daySchema, to: daySchema }).strict(),
