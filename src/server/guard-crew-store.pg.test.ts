@@ -16,6 +16,7 @@ beforeEach(async()=>{
   await pg.exec('CREATE TABLE app_users(id UUID PRIMARY KEY); CREATE TABLE ops_events(id UUID PRIMARY KEY,resource_key TEXT,action TEXT,actor_id UUID,detail JSONB); CREATE TABLE ops_guard_periods(id UUID PRIMARY KEY,technician TEXT,date_from DATE,date_to DATE); CREATE TABLE ops_guard_weeks(id UUID PRIMARY KEY,technician TEXT,week_start DATE);');
   for(const actor of [admin,coordinator]) await pg.query('INSERT INTO app_users VALUES($1)',[actor.actorId]);
   await pg.exec(readFileSync(new URL('../../prisma/migrations/20261018_add_guard_crews/migration.sql',import.meta.url),'utf8'));
+  await pg.exec(readFileSync(new URL('../../prisma/migrations/20261204_add_guard_subzones/migration.sql',import.meta.url),'utf8'));
 });
 afterEach(async()=>{await pg.close();});
 describe('persistent guard crews: real SQL on disposable synthetic PostgreSQL-compatible data',()=>{
@@ -67,10 +68,11 @@ describe('persistent guard crews: real SQL on disposable synthetic PostgreSQL-co
     await expect(create(input({zone:'BAM'}),coordinator)).rejects.toMatchObject({code:'FORBIDDEN_PROJECT'});
     await expect(create(input({zone:'BAM',technicians:['Técnico C','Técnico D']}),{...admin,technicians:['Técnico A','Técnico B']})).rejects.toMatchObject({code:'GUARD_TECHNICIAN_UNKNOWN'});
   });
-  it('rejects overlapping zone or technician coverage, including reversed pair order, but accepts adjacent handovers',async()=>{
+  it('allows parallel crews in the same zone with distinct members and protects technician overlap',async()=>{
     await create();
     await expect(create(input({technicians:['Técnico B','Técnico A']}))).rejects.toMatchObject({code:'GUARD_OVERLAP'});
-    await expect(create(input({technicians:['Técnico C','Técnico D']}))).rejects.toMatchObject({code:'GUARD_OVERLAP'});
+    await create(input({subZone:'Salta',technicians:['Técnico C','Técnico D']}));
+    expect(await readCrews(db,admin,windowFrom,windowTo)).toEqual(expect.arrayContaining([expect.objectContaining({zone:'NOA',subZone:'Salta'})]));
     await expect(create(input({zone:'BAM',technicians:['Técnico A','Técnico C']}))).rejects.toMatchObject({code:'GUARD_OVERLAP'});
     await create(input({startAt:'2026-10-21T08:00',endAt:'2026-10-28T08:00'}));
   });

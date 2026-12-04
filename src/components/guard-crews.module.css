@@ -69,3 +69,16 @@
 .legacyEdit { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
 @media(max-width:760px) { .editorGrid,.crewGrid { grid-template-columns:minmax(0,1fr); } .editor,.crewCard,.legacy { padding:16px; } .saveBar { align-items:stretch; flex-direction:column; } .primary { width:100%; } .board h2 { font-size:17px; } .editorGrid { gap:16px; } }
 @media(max-width:400px) { .twoColumns { grid-template-columns:minmax(0,1fr); } .weekButton strong { font-size:18px; } .dateFields { gap:8px; } .board.board input[type=date] { padding:9px 6px; font-size:12px; } }
+
+.placeFilters { display:flex; flex-wrap:wrap; gap:8px; }
+.placeFilters label { flex:1 1 150px; }
+.zoneGroup { margin-top:12px; padding:14px; border:1px solid var(--line); border-radius:14px; background:var(--surface-soft); color:var(--ink); }
+.zoneGroup h3 small { align-self:center; color:var(--muted); }
+.subZoneGroup { margin-top:10px; }
+.subZoneGroup h4 { margin:0 0 6px; color:var(--brand); font-weight:650; }
+:global(html[data-theme="dark"]) .board { color:var(--ink); }
+:global(html[data-theme="dark"]) :is(.editor,.crewCard,.legacy,.calendar) { background:var(--surface); border-color:var(--line); }
+:global(html[data-theme="dark"]) :is(.hint,.board p,.crewCard small,.saveBar small) { color:var(--muted); }
+:global(html[data-theme="dark"]) .board .weekButton,
+:global(html[data-theme="dark"]) .zone { background:var(--brand-tint); color:var(--brand); border-color:var(--line); }
+:global(html[data-theme="dark"]) .board .replaceButton { background:var(--surface-soft); color:var(--ink); border-color:var(--line); }

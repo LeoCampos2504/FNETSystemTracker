@@ -12,7 +12,10 @@ describe("Railway application database preparation", () => {
   });
   it("only prepares owned tables and preserves the Sytex sources", () => {
     const migrations = readAppMigrations();
-    expect(migrations.flatMap((migration) => migration.tables.map((table) => table.name)).sort()).toEqual([
+    const subzone = migrations.find(({ name }) => name === "20261204_add_guard_subzones");
+    expect(subzone?.tables).toEqual([{ name: "ops_guard_crews", columns: ["sub_zone"] }]);
+    const createMigrations = migrations.filter(migration => migration !== subzone);
+    expect(createMigrations.flatMap((migration) => migration.tables.map((table) => table.name)).sort()).toEqual([
       "fnet_audit_people", "fnet_audit_records", "fnet_audit_files",
       "ops_guard_crews", "ops_guard_crew_changes",
       "fnet_mendel_zone_expenses", "fnet_mendel_zone_access", "fnet_mendel_zone_decisions",
@@ -24,7 +27,7 @@ describe("Railway application database preparation", () => {
       "ops_user_access", "ops_preferences", "ops_days", "ops_visits", "ops_visit_shifts", "ops_supply_reviews", "ops_review_files", "ops_events",
       "ops_guard_weeks", "ops_guard_periods", "ops_holidays", "ops_visit_hours", "ops_ctic_users",
     ].sort());
-    for (const { sql } of migrations) {
+    for (const { sql } of createMigrations) {
       expect(sql).not.toMatch(/^\s*(?:ALTER|DROP|TRUNCATE|DELETE|UPDATE)\b/im);
       expect(sql).not.toMatch(/CREATE TABLE(?: IF NOT EXISTS)? "(?:correctivos|preventivos|cotizaciones|insumos|pendientes_visita|cargas_combustible_ge)"/);
       expect(sql).not.toMatch(/CREATE TABLE (?!IF NOT EXISTS)/);
