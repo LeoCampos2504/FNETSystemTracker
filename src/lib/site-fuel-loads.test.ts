@@ -1,8 +1,19 @@
 import { describe, expect, it } from "vitest";
 import type { SiteFuelLoad } from "@/contracts/operations";
-import { fuelInDateRange, reconcileFuelLoads, reviewedFuelByOperation } from "./site-fuel-loads";
+import { fuelInDateRange, matchesFuelSearch, reconcileFuelLoads, reviewedFuelByOperation } from "./site-fuel-loads";
 const load=(id:string,changes:Partial<SiteFuelLoad>={}):SiteFuelLoad=>({id,formCode:"FO-26-000001",siteCode:"ST00001",siteName:"Sitio de prueba",project:"NON - MPC",date:"2026-11-01T11:00:00Z",liters:40,fuel:null,levelBefore:"30",levelAfter:"70",hourmeter:"120",origin:"PREVENTIVO",source:"Sytex",link:null,...changes});
 describe("fuel events, never site totals",()=>{
+  it("finds a load by site, FO or a linked invoice, including unformatted references", () => {
+    const row = load("search", { siteName: "Estación Norte", formCode: "FO-26-123456" });
+    const invoices = [{ invoice: "0004-00001234" }];
+    for (const query of [" estación ", "ST1", "ST00001", "fo-26-123456", "FO26123456", "0004 00001234", "000400001234", "01234"]) {
+      expect(matchesFuelSearch(row, query, invoices), query).toBe(true);
+    }
+    expect(matchesFuelSearch(row, "0004-00001234", [])).toBe(false);
+    expect(matchesFuelSearch(row, "0004-00009999", invoices)).toBe(false);
+    expect(matchesFuelSearch(row, "-", invoices)).toBe(false);
+    expect(matchesFuelSearch(row, " ", [])).toBe(true);
+  });
   it("keeps all dates at the same site across preventive, corrective and other forms",()=>{
     const rows=reconcileFuelLoads([load("a"),load("b",{formCode:"FO-26-000002",date:"2026-11-03T11:00:00Z",origin:"CORRECTIVO"}),load("c",{formCode:"FO-26-000003",date:"2026-11-02T11:00:00Z",origin:"OTRO"})]);
     expect(rows.map(r=>r.id)).toEqual(["b","c","a"]);
