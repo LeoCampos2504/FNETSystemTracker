@@ -59,14 +59,15 @@ export function matchIntraTransactions(rows: IntraTransaction[], fuel: SiteFuelL
     if (!form) continue;
     const group = byForm.get(JSON.stringify([form.id, siteKey(row.site), row.operation])) ?? [];
     const fuelKind = fuelProduct(row.product);
+    const uncertainFuel = fuelKind ? group.filter(candidate => !candidate.product.trim()) : [];
     const matching = group.filter(candidate => {
       if (!fuelKind) return fold(row.product) === fold(candidate.product);
       const other = fuelProduct(candidate.product);
       return other?.family === fuelKind.family && (!fuelKind.grade || !other.grade || other.grade === fuelKind.grade);
     });
-    if (matching.length > 1 || matching[0]?.duplicate || row.duplicate) {
+    if (matching.length > 1 || matching[0]?.duplicate || row.duplicate || uncertainFuel.length) {
       ambiguous.push(row.row);
-      matching.forEach(candidate => reviewSources.add(candidate.id));
+      [...matching, ...uncertainFuel].forEach(candidate => reviewSources.add(candidate.id));
     }
     else if (matching.length === 1) links[row.row] = { id: matching[0].id, formCode: matching[0].formCode };
   }
