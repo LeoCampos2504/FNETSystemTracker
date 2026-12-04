@@ -26,11 +26,26 @@ describe('fuel realization date, never approval or last edit', () => {
     }
   });
   it('does not borrow a start from another form or site, nor an end, plan or approval', () => {
-    expect(formExecutionDates([answer('Fecha de realización', '2026-10-02', { siteCode: 'ST00001' })]).size).toBe(1);
+    const dates = formExecutionDates([answer('Fecha de realización', '2026-10-02', { siteCode: 'ST00001' })]);
+    expect(dates('FO-26-000001', 'ST1').date).toBe('2026-10-02');
     const [load] = fuelLoadsFromAnswers([amount(), answer('Fecha de realización', '2026-10-02', { siteCode: 'ST00001' })]);
     expect(load.date).toBeNull();
     for (const q of ['El Mantenimiento Correctivo Finaliza el:', 'Fecha y Hora Final de las tareas', 'Última edición el', 'Fecha de aprobación', 'Fecha de inicio plan']) expect(isFormStartQuestion(q)).toBe(false);
   });
+  it('keeps the date written in the FO, for its sites or when it is a general answer without a site', () => {
+    for (const sites of ['', 'JU1; ST00001']) {
+      const [date] = parseSytexSiteAnswers([
+        ['Formulario','Grupo','Índice','Pregunta','Respuesta','Códigos de sitios afectados','Nombres de sitios afectados','Estado','Última edición el'],
+        ['FO-26-000001','Datos generales','1.1','Fecha','2026-10-02',sites,'','Approved','2026-10-13'],
+      ]);
+      expect(date).toMatchObject({ topic: 'EJECUCION', answer: '2026-10-02' });
+      const [load] = fuelLoadsFromAnswers([amount(), answer(date.question, date.answer, { groupName: date.group, siteCode: date.siteCode })]);
+      expect(load).toMatchObject({ date: '2026-10-02', dateBasis: 'FORM_DATE' });
+    }
+    expect(fuelLoadsFromAnswers([amount(), answer('Fecha del formulario', '2026-10-02', { siteCode: 'ST1, ST2' })])[0].date).toBeNull();
+    expect(siteTopic('[#1] Tanque', 'Fecha')).toBe('COMBUSTIBLE');
+  });
+
   it('keeps execution answers in the actual Sytex export parser, including fuel-only forms', () => {
     const rows = parseSytexSiteAnswers([
       ['Formulario','Grupo','Índice','Pregunta','Respuesta','Códigos de sitios afectados','Nombres de sitios afectados','Estado','Última edición el'],
