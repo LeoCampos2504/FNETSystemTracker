@@ -34,15 +34,15 @@ describe('supply control counters',()=>{
   const rows=[
     item({classification:'PENDIENTE',intraStatus:'PENDIENTE',missing:true}),
     item({review:null,missing:true}),
-    item({classification:'INCLUIDO',intraStatus:'PENDIENTE',missing:true}),
-    item({classification:'INCLUIDO',intraStatus:'DESCARGADO',missing:false}),
-    item({classification:'INCLUIDO',intraStatus:'DESCARGADO',missing:false}),
-    item({classification:'NO_INCLUIDO',intraStatus:'NO_CORRESPONDE',missing:false}),
-    item({classification:'INCLUIDO',intraStatus:'DESCARGADO',missing:true,changed:true}),
+    item({classification:'NO_INCLUIDO',intraStatus:'PENDIENTE',missing:true}),
+    item({classification:'NO_INCLUIDO',intraStatus:'DESCARGADO',missing:false}),
+    item({classification:'NO_INCLUIDO',intraStatus:'DESCARGADO',missing:false}),
+    item({classification:'INCLUIDO',intraStatus:'NO_CORRESPONDE',missing:false}),
+    item({classification:'NO_INCLUIDO',intraStatus:'DESCARGADO',missing:true,changed:true}),
   ];
   it('counts by classification, so defining an insumo moves it between cards',()=>{
-    expect(supplyCounts(rows)).toEqual({all:7,undefined:2,toDownload:2,downloaded:2,notIncluded:1,changed:1});
-    const defined=[...rows];defined[0]=item({classification:'INCLUIDO',intraStatus:'DESCARGADO',missing:false});
+    expect(supplyCounts(rows)).toEqual({all:7,undefined:2,toDownload:2,downloaded:2,included:1,changed:1});
+    const defined=[...rows];defined[0]=item({classification:'NO_INCLUIDO',intraStatus:'DESCARGADO',missing:false});
     expect(supplyCounts(defined)).toMatchObject({undefined:1,downloaded:3});
   });
   it('takes the month from the shown date and falls back to the sync date',()=>{

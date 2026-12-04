@@ -4,7 +4,7 @@ import type { OperationsActor,ReviewInput,VisitInput } from './operations';
 const fake=vi.hoisted(()=>({db:{} as Record<string,unknown>,reviews:[] as unknown[],closed:false,updateCount:1}));
 vi.mock('@/server/prisma',()=>({getPrismaClient:()=>fake.db}));
 vi.mock('./operational-data',()=>({getPendingBySites:async()=>({})}));
-import { addVisit,catalog,closeDay,decidedClassification,deleteReview,materials,openForm,operationsActor,saveReview,updateVisit,yearlyMaintenance } from './operations';
+import { addVisit,catalog,closeDay,deleteReview,materials,openForm,operationsActor,saveReview,updateVisit,yearlyMaintenance } from './operations';
 const user={id:'00000000-0000-4000-8000-000000000001',name:'Test',email:'test@example.invalid',role:UserRole.COORDINATOR,active:true,technicianId:null,coordinatorId:null};
 const non='NON - mantenimiento',bam='BAM - mantenimiento';
 const actor:OperationsActor={user,allowed:[non]};
@@ -22,7 +22,7 @@ beforeEach(()=>{
   correctivos:{findMany:async()=>[]},cotizaciones:{findMany:async()=>[{proyecto:'CEF - Compras'},{proyecto:'NON - Generadores'}]},insumos:{findMany:async()=>[source('FO-26-1'),source('FO-26-2')]},sytex_supply_import_items:{findMany:async()=>[]},
  };
 });
-async function review():Promise<ReviewInput>{const row=(await materials(actor))[0];return {key:row.key,project:non,classification:'INCLUIDO',intraStatus:'DESCARGADO',invoiceNumber:'0022-1',countedQuantity:'2',intraQuantity:'2',notes:'',version:0,sourceHash:row.hash};}
+async function review():Promise<ReviewInput>{const row=(await materials(actor))[0];return {key:row.key,project:non,classification:'NO_INCLUIDO',intraStatus:'DESCARGADO',invoiceNumber:'0022-1',countedQuantity:'2',intraQuantity:'2',notes:'',version:0,sourceHash:row.hash};}
 describe('coordinator operation safeguards',()=>{
  it('lists real complete projects from Sytex without fixed zone seeds',async()=>{const c=await catalog({...actor,allowed:null});expect(c.projects).toEqual([bam,'CEF - Compras','NON - Generadores',non]);expect(c.projects).not.toContain('BAS');expect(c.projects).not.toContain('NON');});
  it('drops obsolete favorites without turning their selection into all projects',async()=>{query.mockImplementation(async(strings:TemplateStringsArray)=>strings.join('?').includes('ops_preferences')?[{favorites:[{name:'Viejo',projects:['NON']},{name:'Válido',projects:[non]}]}]:[]);expect((await catalog(actor)).favorites).toEqual([{name:'Válido',projects:[non]}]);});
@@ -33,10 +33,15 @@ describe('coordinator operation safeguards',()=>{
  it('rejects filters outside account permissions',async()=>{await expect(materials(actor,[bam])).rejects.toThrow('FORBIDDEN_PROJECT');});
  it('does not confirm an incomplete Intra count',async()=>{await expect(saveReview(actor,{...await review(),intraQuantity:'1'})).rejects.toThrow('QUANTITIES_DO_NOT_MATCH');expect(execute).not.toHaveBeenCalled();});
  it('does not decide inclusion without evidence',async()=>{await expect(saveReview(actor,{...await review(),classification:'PENDIENTE'})).rejects.toThrow('CLASSIFICATION_REQUIRED');});
- it('requires an invoice number for included supplies',async()=>{await expect(saveReview(actor,{...await review(),invoiceNumber:' '})).rejects.toThrow('INVOICE_NUMBER_REQUIRED');await expect(saveReview(actor,{...await review(),intraStatus:'PENDIENTE',countedQuantity:null,intraQuantity:null,invoiceNumber:''})).rejects.toThrow('INVOICE_NUMBER_REQUIRED');});
- it('requires an invoice number for non-included downloaded supplies',async()=>{await expect(saveReview(actor,{...await review(),classification:'NO_INCLUIDO',invoiceNumber:''})).rejects.toThrow('INVOICE_NUMBER_REQUIRED');});
- it('keeps a not-included insumo in the stock of the technician without asking for a reason',async()=>{expect(await saveReview(actor,{...await review(),classification:'NO_INCLUIDO',intraStatus:'NO_CORRESPONDE',countedQuantity:null,intraQuantity:null,invoiceNumber:'0022-1',notes:''})).toEqual({saved:true});await expect(saveReview(actor,{...await review(),classification:'INCLUIDO',intraStatus:'NO_CORRESPONDE',countedQuantity:null,intraQuantity:null,notes:''})).rejects.toThrow('REASON_REQUIRED');});
- it('does not take an invoice typed before the inclusion was decided as a decision',()=>{expect(decidedClassification('NO_INCLUIDO','PENDIENTE')).toBe('PENDIENTE');expect(decidedClassification('NO_INCLUIDO','NO_CORRESPONDE')).toBe('NO_INCLUIDO');expect(decidedClassification('NO_INCLUIDO','DESCARGADO')).toBe('NO_INCLUIDO');expect(decidedClassification('INCLUIDO','PENDIENTE')).toBe('INCLUIDO');});
+ it('keeps included supplies out of Intra without requiring an invoice',async()=>{
+   const included={...await review(),classification:'INCLUIDO',intraStatus:'NO_CORRESPONDE',countedQuantity:null,intraQuantity:null,invoiceNumber:''};
+   expect(await saveReview(actor,included)).toEqual({saved:true});
+   await expect(saveReview(actor,{...await review(),classification:'INCLUIDO'})).rejects.toThrow('INTRA_CONTRACT_RULE');
+ });
+ it('requires an invoice to download a non-included supply',async()=>{
+   await expect(saveReview(actor,{...await review(),invoiceNumber:''})).rejects.toThrow('INVOICE_NUMBER_REQUIRED');
+   await expect(saveReview(actor,{...await review(),intraStatus:'NO_CORRESPONDE'})).rejects.toThrow('INTRA_CONTRACT_RULE');
+ });
  it('rejects changed source snapshots',async()=>{await expect(saveReview(actor,{...await review(),sourceHash:'wrong'})).rejects.toThrow('SOURCE_CHANGED');});
  it('rejects stale review writes',async()=>{fake.updateCount=0;await expect(saveReview(actor,await review())).rejects.toThrow('STALE_VERSION');});
  it('saves a balanced classified review with an audit event',async()=>{expect(await saveReview(actor,await review())).toEqual({saved:true});expect(execute.mock.calls.some(([strings])=>strings.join('?').includes('ops_events'))).toBe(true);});

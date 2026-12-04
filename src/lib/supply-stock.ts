@@ -1,6 +1,6 @@
 import type { Material } from '@/contracts/operations';
 
-/** A not-included insumo is not downloaded in Intra: it stays in the stock of the technician who bought it. */
+/** Historical put-aside entries from the former control. Contract classification alone does not establish stock. */
 export const inStock=(item:Pick<Material,'review'>)=>item.review?.classification==='NO_INCLUIDO'&&item.review.intraStatus==='NO_CORRESPONDE';
 /** The first technician of the form is the main one, the one who buys. */
 export const principalTechnician=(technician:string)=>technician.split(/\s*[/;]\s*/)[0]?.trim()||'Sin técnico asignado';
@@ -25,13 +25,13 @@ export function stockByTechnician(items:Material[]):StockGroup[]{
 export const supplyMonth=(item:Pick<Material,'editedAt'|'syncedAt'>)=>(item.editedAt||item.syncedAt||'').slice(0,7);
 
 /** The groups the control screen counts and filters by. Each insumo belongs to exactly one of the first four. */
-export type SupplyView='all'|'undefined'|'toDownload'|'downloaded'|'notIncluded'|'changed';
+export type SupplyView='all'|'undefined'|'toDownload'|'downloaded'|'included'|'changed';
 export const supplyViews:Record<SupplyView,(item:Material)=>boolean>={
   all:()=>true,
   undefined:item=>!item.review||item.review.classification==='PENDIENTE',
-  toDownload:item=>item.review?.classification==='INCLUIDO'&&item.missing,
-  downloaded:item=>item.review?.classification==='INCLUIDO'&&!item.missing,
-  notIncluded:item=>item.review?.classification==='NO_INCLUIDO',
+  toDownload:item=>item.review?.classification==='NO_INCLUIDO'&&item.missing,
+  downloaded:item=>item.review?.classification==='NO_INCLUIDO'&&!item.missing,
+  included:item=>item.review?.classification==='INCLUIDO',
   changed:item=>item.changed,
 };
 export const supplyCounts=(items:Material[])=>Object.fromEntries((Object.keys(supplyViews) as SupplyView[]).map(view=>[view,items.filter(supplyViews[view]).length])) as Record<SupplyView,number>;
