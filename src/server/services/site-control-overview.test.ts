@@ -47,6 +47,24 @@ describe("fuel overview reads every authorized event",()=>{
     const result=await siteControl(actor);
     expect(result.fuel[0]).toMatchObject({date:'2026-10-02T13:00:00.000Z',dateBasis:'FORM_START',reportedAt:'2026-11-01T11:00:00.000Z'});
   });
+  it('keeps the latest declared FO date across later measurement-only imports', async () => {
+    const common = { formCode: 'FO-26-000001', siteCode: 'ST00001', siteName: 'Prueba', groupName: 'General', reportedAt: '' };
+    const stored = (day: string, topic: string, position: string, question: string, answer: string) =>
+      ({ ...common, topic, position, question, answer, import: { importedAt: new Date(day) } });
+    const liters = 'Litros de combustible cargados';
+    mock.answers.mockResolvedValue([
+      stored('2026-11-02', 'EJECUCION', '1', 'Fecha del formulario', '2026-11-01'),
+      stored('2026-11-03', 'COMBUSTIBLE', '2', liters, '10'),
+      stored('2026-11-04', 'EJECUCION', '1', 'Fecha del formulario', '02-11-2026'),
+      stored('2026-11-05', 'COMBUSTIBLE', '2', liters, '50'),
+    ]);
+    mock.fuel.mockResolvedValue([load(BigInt(1))]);
+    const { fuel } = await siteControl(actor);
+    expect(fuel.map(({ date, dateBasis, liters }) => ({ date, dateBasis, liters }))).toEqual([
+      { date: '2026-11-02', dateBasis: 'FORM_DATE', liters: 50 },
+      { date: '2026-11-02', dateBasis: 'FORM_DATE', liters: 50 },
+    ]);
+  });
   it('keeps the FO date and measurements beside both Intra invoices without requiring the auxiliary link table', async () => {
     const link = 'https://fv.sytex.io/es/1/d/f/00000000-0000-4000-8000-000000000001';
     mock.catalog.mockResolvedValue({ tasks: [{ ...task('FO-26-000001', 'NON - MCC', 'CORRECTIVO'), formLink: link }], projects: [] });
