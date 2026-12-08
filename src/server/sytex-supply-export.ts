@@ -263,7 +263,7 @@ export async function parseSytexFormExport(bytes: Uint8Array): Promise<SytexForm
 const ANSWER_COLUMNS = ["Formulario", "Grupo", "Índice", "Pregunta", "Respuesta", "Códigos de sitios afectados", "Nombres de sitios afectados", "Estado", "Última edición el", "Última edición por"];
 
 /** Joins the exports of several projects: answer files feed the materials, form lists give each form its project. */
-export function parseSytexExportSheets(sheets: unknown[][][], onlyForm?: string): SytexSupplyExport {
+export function parseSytexExportSheets(sheets: unknown[][][], onlyForm?: string, siteFallback?: ReadonlyMap<string, { siteCode: string; siteName: string }>): SytexSupplyExport {
   const answers: unknown[][] = [ANSWER_COLUMNS];
   const contexts = new Map<string, SytexFormContext>(), taskInfo = new Map<string, SytexTaskDates>();
   let answerSheets = 0;
@@ -293,7 +293,7 @@ export function parseSytexExportSheets(sheets: unknown[][][], onlyForm?: string)
     } else throw new Error("SYTEX_EXPORT_FILE_UNKNOWN");
   }
   if (!answerSheets) throw new Error("SYTEX_EXPORT_ANSWERS_REQUIRED");
-  const parsed = parseSytexSupplyRows(answers), maintenance = parseSytexMaintenanceRows(answers), siteAnswers = parseSytexSiteAnswers(answers);
+  const parsed = parseSytexSupplyRows(answers), maintenance = parseSytexMaintenanceRows(answers), siteAnswers = parseSytexSiteAnswers(answers, siteFallback);
   // A form takes the sub-zone and the real dates of its task; the task itself already carries them.
   for (const context of contexts.values()) {
     const dates = context.taskCode ? taskInfo.get(context.taskCode) : undefined;
@@ -360,15 +360,18 @@ export function siteTopic(group: string, question: string): SytexSiteTopic | nul
 }
 
 /** Keep general FO dates even when the export lists several sites or leaves the site cell blank. */
-export function parseSytexSiteAnswers(rows: unknown[][]): SytexSiteAnswer[] {
+export function parseSytexSiteAnswers(rows: unknown[][], siteFallback?: ReadonlyMap<string, { siteCode: string; siteName: string }>): SytexSiteAnswer[] {
   const answers = new Map<string, SytexSiteAnswer>();
   for (const row of rows.slice(1)) {
-    const formCode = exactFormReference(text(row[0])), siteCode = text(row[5])?.toUpperCase() ?? "", answer = text(row[4]);
+    const formCode = exactFormReference(text(row[0])), answer = text(row[4]);
     const group = text(row[1]) ?? "", question = text(row[3]) ?? "", index = text(row[2]) ?? "";
     if (!formCode || !answer || !question) continue;
     const topic = siteTopic(group, question);
-    if (!topic || (topic !== "EJECUCION" && (!siteCode || /[,;]/.test(siteCode)))) continue;
-    answers.set(JSON.stringify([formCode, group, index]), { formCode, siteCode, siteName: text(row[6]) ?? "", topic, group: group.slice(0, 300), index: index.slice(0, 60), question: question.slice(0, 500), answer: answer.slice(0, 500), reportedAt: text(row[8])?.replace(" ", "T") ?? "" });
+    const fallback = siteFallback?.get(formCode);
+    const answerSite = text(row[5]);
+    const siteCode = (answerSite ?? fallback?.siteCode ?? "").toUpperCase();
+    if (!topic || (!siteFallback && topic !== "EJECUCION" && (!siteCode || /[,;]/.test(siteCode)))) continue;
+    answers.set(JSON.stringify([formCode, group, index]), { formCode, siteCode, siteName: text(row[6]) ?? (answerSite ? "" : fallback?.siteName ?? ""), topic, group: group.slice(0, 300), index: index.slice(0, 60), question: question.slice(0, 500), answer: answer.slice(0, 500), reportedAt: text(row[8])?.replace(" ", "T") ?? "" });
   }
   return [...answers.values()];
 }
