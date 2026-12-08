@@ -213,6 +213,11 @@ async function n8nFuel() {
     return await getPrismaClient().cargas_combustible_ge.findMany({ orderBy: { fecha_evento: "desc" }, select: { id: true, formulario: true, codigo_sitio: true, nombre_sitio: true, origen: true, combustible: true, litros_cargados: true, nivel_antes: true, nivel_final: true, horometro: true, fecha_evento: true } });
 }
 
+/** Sytex states of a form that was cancelled ("Cancelado", "Cancelled", "Anulado"), in either language. */
+export function isCancelledForm(status: string | null | undefined) {
+  return /^(?:cancelad|cancell?ed|anulad)/.test(fold(status ?? "").trim());
+}
+
 /** Every site the account can see with its yearly jobs, its last service report and its last fuel load. */
 export async function siteControl(actor: OperationsActor): Promise<SiteControl> {
   const db = getPrismaClient();
@@ -257,7 +262,10 @@ export async function siteControl(actor: OperationsActor): Promise<SiteControl> 
   });
   const measuredForms = new Set([...fromSytex, ...fromN8n].filter((load) => (load.liters ?? 0) > 0).map((load) => load.formCode));
   const declared = ecpFuelFromSupplies(supplies, c.tasks, answers, link, measuredForms);
-  const fuel = await attachFuelReviews(reconcileFuelLoads([...fromSytex, ...fromN8n, ...declared].filter((load) => visible(load.project))));
+  // A form cancelled in Sytex did not happen: its fuel must not add up as a load.
+  const statusOfForm = new Map(c.tasks.map((t) => [t.code, t.status]));
+  const fuel = await attachFuelReviews(reconcileFuelLoads([...fromSytex, ...fromN8n, ...declared]
+    .filter((load) => visible(load.project) && !isCancelledForm(statusOfForm.get(load.formCode)))));
 
   const serviceDate = new Map(facts.filter((f) => f.kind === "SERVICE_GE").map((f) => [f.formCode, f.lastDate.toISOString().slice(0, 10)]));
   const reportedAt = new Map<string, string>();

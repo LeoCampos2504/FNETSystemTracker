@@ -1,7 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
 vi.mock("@/server/prisma", () => ({ getPrismaClient: () => ({}) }));
 import { parseSytexSiteAnswers, siteTopic } from "@/server/sytex-supply-export";
-import { answerNumber, fuelLoadsFromAnswers, serviceReportsFromAnswers, type StoredAnswer } from "./site-control";
+import { answerNumber, fuelLoadsFromAnswers, isCancelledForm, serviceReportsFromAnswers, type StoredAnswer } from "./site-control";
+
+describe("cancelled forms", () => {
+  it("recognizes the cancelled states of Sytex in Spanish and English, and nothing else", () => {
+    for (const status of ["Cancelado", "CANCELADA", "Cancelled", "Canceled", " anulado "]) expect(isCancelledForm(status)).toBe(true);
+    for (const status of ["Aprobado", "Enviado", "Abierto", "Approved", "", null, undefined]) expect(isCancelledForm(status)).toBe(false);
+  });
+});
 
 const header = ["Formulario", "Grupo", "Índice", "Pregunta", "Respuesta", "Códigos de sitios afectados", "Nombres de sitios afectados", "Estado", "Última edición el", "Última edición por"];
 const row = (group: string, index: string, question: string, answer: string, form = "FO-26-000001") => [form, group, index, question, answer, "ST00079", "Rosario de la Frontera 2", "Approved", "2026-10-03 10:00:00", "Técnico"];
