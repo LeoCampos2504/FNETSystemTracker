@@ -51,3 +51,5 @@
 .batchPreview{max-height:240px;overflow:auto;border:1px solid #e1e4ee;border-radius:10px}.batchPreview>div{padding:10px 12px;overflow-wrap:anywhere}.batchPreview>div+div{border-top:1px solid #e1e4ee}
 .reviewForm input{box-sizing:border-box;min-width:0;max-width:100%}
 .app dialog.dialog{border:1px solid #dce3ef;color:var(--ink)}.dialog::backdrop{background:#18203585}
+
+.app .supplyDownload{display:block;margin-top:6px}

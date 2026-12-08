@@ -30,12 +30,15 @@ export function useIntraTransactions(kind: Kind, enabled: boolean, sourceVersion
   const [data, setData] = useState<IntraTransactionResult | null>(null);
   const [error, setError] = useState('');
   const [revision, setRevision] = useState(0);
+  const [settled, setSettled] = useState<{ revision: number; sourceVersion: unknown; kind: Kind } | null>(null);
+  const updating = enabled && (settled?.revision !== revision || settled?.kind !== kind || settled?.sourceVersion !== sourceVersion);
   useEffect(() => {
     if (!enabled) return;
     let active = true;
     opCall<IntraTransactionResult>(endpoint + '?kind=' + kind)
       .then(next => { if (active) { setData(next); setError(''); } })
-      .catch(cause => { if (active) { setData(null); setError(cause.message); } });
+      .catch(cause => { if (active) { setData(null); setError(cause.message); } })
+      .finally(() => { if (active) setSettled({ revision, sourceVersion, kind }); });
     return () => { active = false; };
   }, [kind, enabled, revision, sourceVersion]);
   const { bySource, byFormEvidence } = useMemo(() => {
@@ -58,13 +61,13 @@ export function useIntraTransactions(kind: Kind, enabled: boolean, sourceVersion
   }, [data]);
   const balances = useMemo(() => invoiceBalances(data?.report?.rows ?? []), [data]);
   const reviewSources = useMemo(() => new Set(data?.reviewSources ?? []), [data]);
-  return { data, error, bySource, byFormEvidence, balances, reviewSources, refresh: () => setRevision(n => n + 1) };
+  return { data, error, updating, bySource, byFormEvidence, balances, reviewSources, refresh: () => setRevision(n => n + 1) };
 }
 
 type Transactions = ReturnType<typeof useIntraTransactions>;
 
-export function IntraEvidenceCell({ rows, expected, available, balances, stock, ambiguous = false, reportOnly = false }: {
-  rows?: IntraTransaction[]; expected: number | null; available: boolean; balances: Transactions['balances']; stock?: Record<string, number>; ambiguous?: boolean; reportOnly?: boolean;
+export function IntraEvidenceCell({ rows, expected, available, balances, stock, ambiguous = false, reportOnly = false, detailsOnly = false }: {
+  rows?: IntraTransaction[]; expected: number | null; available: boolean; balances: Transactions['balances']; stock?: Record<string, number>; ambiguous?: boolean; reportOnly?: boolean; detailsOnly?: boolean;
 }) {
   if (!rows?.length) return <small>{ambiguous ? 'Cruce dudoso · revisar listado' : available ? 'Sin coincidencia en el listado' : 'Sin listado de Intra'}</small>;
   const downloaded = rows.filter(row => row.downloaded && !row.duplicate).reduce((sum, row) => sum + milli(row.used), 0);
@@ -78,16 +81,16 @@ export function IntraEvidenceCell({ rows, expected, available, balances, stock, 
     byInvoice.set(key, group);
   }
   return <div>
-    <strong>{reportOnly ? "Evidencia del Excel" : ambiguous ? "Cruce incompleto · revisar" : status}</strong>
-    {downloaded > 0 && <small>{quantity(downloaded / 1000, rows[0])} descargados según Excel</small>}
+    {!detailsOnly && <><strong>{reportOnly ? "Evidencia del Excel" : ambiguous ? "Cruce incompleto · revisar" : status}</strong>
+    {downloaded > 0 && <small>{quantity(downloaded / 1000, rows[0])} descargados según Excel</small>}</>}
     <details><summary>{rows.length === 1 ? rows[0].invoice : `Ver ${rows.length} movimientos`}</summary>
       {[...byInvoice].map(([key, moves]) => {
         const first = moves[0];
-        const covered = moves.filter(row => row.downloaded).reduce((sum, row) => sum + milli(row.used), 0);
+        const covered = moves.filter(row => row.downloaded && !row.duplicate).reduce((sum, row) => sum + milli(row.used), 0);
         const balance = balances.get(key)?.remaining, availableStock = stock?.[key];
         return <div key={key}>
           <small><b>{first.invoice}</b> · {quantity(covered / 1000, first)} descargados para este registro</small>
-          {moves.map(row => <small key={row.row}>{row.date.split('-').reverse().join('/')} · {quantity(row.used, row)} · {row.status}</small>)}
+          {moves.map(row => <small key={row.row}>{row.date.split('-').reverse().join('/')} · {row.site} · {quantity(row.used, row)} · {row.status}</small>)}
           <small>Saldo estimado por factura: {balance == null ? 'Revisar' : quantity(balance, first)}</small>
           {availableStock != null && <small>Disponible según Excel de stock: {quantity(availableStock, first)}</small>}
         </div>;

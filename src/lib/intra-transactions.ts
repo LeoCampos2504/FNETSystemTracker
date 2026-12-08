@@ -29,6 +29,9 @@ export function fuelProduct(value: string) {
 
 type Source = { id: string; formCode: string; link: string | null; site: string; project: string; product: string; duplicate?: boolean };
 
+// Remove typographic separators only. Product words, digits, units and dimensions must still match.
+export const materialProduct = (value: string) => fold(value).replace(/[()_;:]/g, ' ').replace(/\s+/g, ' ').trim();
+
 export function matchIntraTransactions(rows: IntraTransaction[], fuel: SiteFuelLoad[], materials: Material[]) {
   const candidates: Source[] = [
     ...fuel.map(load => ({ id: load.id, formCode: load.formCode, link: load.link, site: load.siteCode, project: load.project, product: load.fuel ?? '', duplicate: load.possibleDuplicate })),
@@ -57,7 +60,7 @@ export function matchIntraTransactions(rows: IntraTransaction[], fuel: SiteFuelL
     const fuelKind = fuelProduct(row.product);
     const uncertainFuel = fuelKind ? group.filter(candidate => !candidate.product.trim()) : [];
     const matching = group.filter(candidate => {
-      if (!fuelKind) return fold(row.product) === fold(candidate.product);
+      if (!fuelKind) return materialProduct(row.product) === materialProduct(candidate.product);
       const other = fuelProduct(candidate.product);
       return other?.family === fuelKind.family && (!fuelKind.grade || !other.grade || other.grade === fuelKind.grade);
     });
@@ -67,9 +70,15 @@ export function matchIntraTransactions(rows: IntraTransaction[], fuel: SiteFuelL
       ids.forEach(id => reviewSources.add(id));
       // A matching form, site and operation identify the report evidence even
       // when several physical loads could account for the same movement.
-      if (fuelKind && ids.length) formEvidence[row.row] = ids;
+      if (ids.length) formEvidence[row.row] = ids;
     }
     else if (matching.length === 1) links[row.row] = { id: matching[0].id, formCode: matching[0].formCode };
+    else if (!fuelKind && group.length) {
+      // A correct FO and site are useful to review a different product label, but never assign its quantity.
+      ambiguous.push(row.row);
+      formEvidence[row.row] = group.map(candidate => candidate.id);
+      group.forEach(candidate => reviewSources.add(candidate.id));
+    }
   }
   return { links, ambiguous, formEvidence, reviewSources: [...reviewSources] };
 }
