@@ -39,7 +39,7 @@ export function BasFuelExport() {
     finally { setStarting(false); }
   }
 
-  const issues = (status?.discovery?.unresolved.length ?? 0) > 0 || status?.projects.some(project => project.error || project.conflicts);
+  const issues = (status?.discovery?.unresolved.length ?? 0) > 0 || status?.projects.some(project => project.error || project.conflicts || project.unidentified);
   return <div className={s.note}>
     <button type="button" disabled={starting || running} onClick={() => void start()}>
       {starting || running ? "Consultando Sytex…" : "Exportar histórico de BAS desde Sytex"}
@@ -52,6 +52,7 @@ export function BasFuelExport() {
       </p>
       {status.projects.length > 0 && <ul>{status.projects.map(project => <li key={project.project.id}>
         {project.project.name} (ID {project.project.id}) · {project.forms} formularios · {project.loads} registros · {project.undated} sin fecha
+        {project.unidentified > 0 && ` · ${project.unidentified} filas de formularios sin validar`}
         {project.conflicts > 0 && ` · ${project.conflicts} formularios con inconsistencias`}{project.error && ` · Pendiente: ${project.error}`}
       </li>)}</ul>}
       {(status.discovery?.unresolved.length ?? 0) > 0 && <p>Sin cobertura verificable para los IDs {status.discovery!.unresolved.join(", ")}.</p>}
