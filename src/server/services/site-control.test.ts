@@ -3,6 +3,16 @@ vi.mock("@/server/prisma", () => ({ getPrismaClient: () => ({}) }));
 import { parseSytexSiteAnswers, siteTopic } from "@/server/sytex-supply-export";
 import { answerNumber, fuelLoadsFromAnswers, isCancelledForm, serviceReportsFromAnswers, type StoredAnswer } from "./site-control";
 
+describe("renamed tanks", () => {
+  it("reads the fuel load of a tank the technician renamed, but not unrelated groups", () => {
+    expect(siteTopic("[#1] Tanque cisterna Generador 2", "Litros cargados")).toBe("COMBUSTIBLE");
+    expect(siteTopic("[#2] Tanque GENERADOR DE ALQUILER ", "Nivel Antes")).toBe("COMBUSTIBLE");
+    expect(siteTopic("[#1] Tanques", "¿Se carga a:?")).toBe("COMBUSTIBLE");
+    expect(siteTopic("[#1] Tanqueta", "Litros cargados")).toBeNull();
+    expect(siteTopic("[#1] Tanque cisterna", "¿Hay suministro eléctrico comercial en el sitio?")).toBeNull();
+  });
+});
+
 describe("cancelled forms", () => {
   it("recognizes the cancelled states of Sytex in Spanish and English, and nothing else", () => {
     for (const status of ["Cancelado", "CANCELADA", "Cancelled", "Canceled", " anulado "]) expect(isCancelledForm(status)).toBe(true);
