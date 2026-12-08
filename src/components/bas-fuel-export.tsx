@@ -39,21 +39,22 @@ export function BasFuelExport() {
     finally { setStarting(false); }
   }
 
-  const issues = status?.projects.some(project => project.error || project.conflicts);
+  const issues = (status?.discovery?.unresolved.length ?? 0) > 0 || status?.projects.some(project => project.error || project.conflicts);
   return <div className={s.note}>
     <button type="button" disabled={starting || running} onClick={() => void start()}>
       {starting || running ? "Consultando Sytex…" : "Exportar histórico de BAS desde Sytex"}
     </button>
     <Feedback error={error || (status?.error ? messages[status.error] ?? `No se completó la consulta (${status.error}).` : "")} />
-    {running && <p role="status">{status.totalProjects ? `${status.projects.length} de ${status.totalProjects} proyectos consultados` : "Identificando proyectos BAS…"}</p>}
-    {status?.finishedAt && <div aria-live="polite">
+    {running && <p role="status">{status.totalProjects ? `${status.projects.length} de ${status.totalProjects} proyectos consultados` : status.discovery ? `${status.discovery.checked} de ${status.discovery.total} IDs de proyecto verificados en Sytex…` : "Identificando proyectos BAS…"}</p>}
+    {status?.finishedAt && status.projects.length > 0 && <div aria-live="polite">
       <p>{status.loads} registros de combustible. {issues ? "Quedan datos por revisar." : "Consulta finalizada."}
-        {status.scope === "FNET" && " El token permite consultar formularios. El catálogo se obtuvo de los proyectos BAS registrados en FNET."}
+        {status.scope === "FNET" && " El token permite consultar formularios. La búsqueda se hizo con los proyectos conocidos por FNET."}
       </p>
       {status.projects.length > 0 && <ul>{status.projects.map(project => <li key={project.project.id}>
         {project.project.name} (ID {project.project.id}) · {project.forms} formularios · {project.loads} registros · {project.undated} sin fecha
         {project.conflicts > 0 && ` · ${project.conflicts} formularios con inconsistencias`}{project.error && ` · Pendiente: ${project.error}`}
       </li>)}</ul>}
+      {(status.discovery?.unresolved.length ?? 0) > 0 && <p>Sin cobertura verificable para los IDs {status.discovery!.unresolved.join(", ")}.</p>}
       {status.downloadable && <a href={endpoint + "?csv=1"} download>Descargar CSV de BAS</a>}
     </div>}
   </div>;

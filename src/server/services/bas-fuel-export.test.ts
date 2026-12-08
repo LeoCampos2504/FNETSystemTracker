@@ -76,3 +76,24 @@ it("exports ECP diesel consumption with separate evidence and excludes lubricant
     expect.objectContaining({ origin: "ECP", liters: 50, evidence: "SUPPLY_DECLARATION" }),
   ]);
 });
+
+it("discovers BAS from configured IDs when the project endpoint and local catalog find nothing", async () => {
+  const progress = vi.fn<Parameters<typeof exportBasFuel>[1]>();
+  const discovery = vi.fn<NonNullable<Parameters<typeof exportBasFuel>[4]>>();
+  const fetcher = vi.fn<typeof fetch>(async input => {
+    const url = new URL(String(input));
+    const id = url.searchParams.get("project");
+    if (url.pathname === "/api/project/") return new Response(null, { status: 403 });
+    if (url.pathname === "/api/entryanswerdata/" && id === "8") return json(answers);
+    if (url.pathname === "/api/formdata/" && id === "8") return json([formHeaders, form]);
+    if (url.pathname === "/api/formdata/" && id === "9") return json([formHeaders, [form[0], "Correctivo", "Correctivo", "NON - MCC", "ST01234", "", form[6]]]);
+    return new Response(null, { status: 404 });
+  });
+  await exportBasFuel(config, progress, fetcher, async () => [], discovery, [8, 9, 10]);
+  expect(discovery.mock.calls.at(-1)?.[0]).toMatchObject({ total: 3, checked: 3, unresolved: [10] });
+  expect(progress.mock.calls[1][2]?.summary).toMatchObject({ project, loads: 2 });
+  const called = fetcher.mock.calls.map(([input]) => String(input));
+  expect(called.filter(url => url.includes("/api/formdata/") && url.includes("project=8") && !url.includes("plan_date"))).toHaveLength(1);
+  expect(called.filter(url => url.includes("/api/formdata/") && url.includes("project=9") && !url.includes("plan_date"))).toHaveLength(0);
+  expect(called.filter(url => url.includes("/api/entryanswerdata/"))).toHaveLength(1);
+});

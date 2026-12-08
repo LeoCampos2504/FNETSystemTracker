@@ -4,7 +4,7 @@ import { sytexFormLink } from "@/lib/intra-transactions";
 import { getPrismaClient } from "@/server/prisma";
 import { parseSytexExportSheets, parseSytexFormRows, type SytexFormContext } from "@/server/sytex-supply-export";
 import { ecpFuelFromSupplies, fuelLoadsFromAnswers } from "./site-control";
-import { listProjects, sheet, sytexConfig, sytexSettings, SytexError, sytexSyncStatus } from "./sytex-sync";
+import { configuredProjectIds, listProjects, sheet, sytexConfig, sytexSettings, SytexError, sytexSyncStatus, syncWindows } from "./sytex-sync";
 
 type Project = { id: number; name: string };
 type Config = Awaited<ReturnType<typeof sytexConfig>>;
@@ -12,6 +12,7 @@ type ProjectResult = { project: Project; forms: number; loads: number; undated: 
 export type BasFuelExportStatus = {
   running: boolean; scope: "SYTEX" | "FNET" | null; projects: ProjectResult[]; totalProjects: number;
   error: string | null; finishedAt: string | null; loads: number; downloadable: boolean;
+  discovery?: { checked: number; total: number; unresolved: number[] };
 };
 type ExportLoad = SiteFuelLoad & { status?: string; group: string; index: string };
 type Result = { summary: ProjectResult; loads: ExportLoad[] };
@@ -62,15 +63,15 @@ function formatLoads(rows: unknown[][], forms: SytexFormContext[]): { loads: Exp
   return { loads, conflicts };
 }
 
-async function exportProject(config: Config, project: Project, fetcher: typeof fetch): Promise<Result> {
+function readForms(rows: unknown[][]): SytexFormContext[] {
+  // The regular parser expects at least one data row. A blank row validates headers on an empty export.
+  return parseSytexFormRows(rows.length === 1 ? [rows[0], []] : rows);
+}
+
+async function exportProject(config: Config, project: Project, fetcher: typeof fetch, savedForms?: SytexFormContext[]): Promise<Result> {
   const empty: ProjectResult = { project, forms: 0, loads: 0, undated: 0, conflicts: 0, error: null };
-  const rows = await sheet(config, fetcher, "formdata", project.id, "", [5_000]);
-  if (rows.length === 1) {
-    // The normal parser expects at least one data row. A blank placeholder validates the spreadsheet headers.
-    parseSytexFormRows([rows[0], []]);
-    return { summary: empty, loads: [] };
-  }
-  const forms = parseSytexFormRows(rows);
+  const forms = savedForms ?? readForms(await sheet(config, fetcher, "formdata", project.id, "", [5_000]));
+  if (!forms.length) return { summary: empty, loads: [] };
   if (forms.some(form => !isBas(form.project))) throw new Error("SYTEX_PROJECT_MISMATCH");
   const summary = { ...empty, forms: forms.length };
   try {
@@ -108,30 +109,71 @@ async function exportProject(config: Config, project: Project, fetcher: typeof f
   }
 }
 
+type Discovery = NonNullable<BasFuelExportStatus["discovery"]>;
+type Candidate = { project: Project; forms?: SytexFormContext[]; verifiedForm?: string };
+
+async function discoverBas(
+  config: Config, fetcher: typeof fetch, ids: number[], onDiscovery: (state: Discovery) => void,
+): Promise<Candidate[]> {
+  const state: Discovery = { checked: 0, total: ids.length, unresolved: [] };
+  const candidates: Candidate[] = [];
+  const publish = () => onDiscovery({ ...state, unresolved: [...state.unresolved] });
+  publish();
+  const recentWindow = syncWindows()[0];
+  for (let offset = 0; offset < ids.length; offset += 3) {
+    const batch = await Promise.all(ids.slice(offset, offset + 3).map(async id => {
+      try {
+        // A recent list identifies most projects without downloading the histories of other regions.
+        const recent = await sheet(config, fetcher, "formdata", id, recentWindow, []).then(readForms).catch(() => []);
+        if (recent.length) {
+          const bas = recent.find(form => isBas(form.project));
+          return bas ? { project: { id, name: bas.project }, verifiedForm: bas.code } : null;
+        }
+        const forms = readForms(await sheet(config, fetcher, "formdata", id, "", []));
+        const bas = forms.find(form => isBas(form.project));
+        if (bas) return { project: { id, name: bas.project }, forms };
+        // An empty export has no project name to verify.
+        if (!forms.length) state.unresolved.push(id);
+      } catch { state.unresolved.push(id); }
+      finally { state.checked++; publish(); }
+      return null;
+    }));
+    for (const candidate of batch) if (candidate) candidates.push(candidate);
+  }
+  return candidates;
+}
+
 export async function exportBasFuel(
   config: Config, progress: (scope: "SYTEX" | "FNET", count: number, result?: Result) => void,
   fetcher: typeof fetch = fetch, databaseProjects: () => Promise<Project[]> = knownBasProjects,
+  onDiscovery: (state: Discovery) => void = () => undefined, projectIds = configuredProjectIds(),
 ) {
   let scope: "SYTEX" | "FNET" = "SYTEX";
-  let projects: Project[];
+  let candidates: Candidate[];
   try {
-    projects = (await listProjects(config, fetcher, ["BAS"])).filter(project => isBas(project.name));
-    if (!projects.length) { scope = "FNET"; projects = await databaseProjects(); }
+    candidates = (await listProjects(config, fetcher, ["BAS"])).filter(project => isBas(project.name)).map(project => ({ project }));
   } catch (error) {
     if (!(error instanceof SytexError) || error.code !== "SYTEX_CREDENTIAL_REJECTED") throw error;
-    scope = "FNET";
-    projects = await databaseProjects();
+    candidates = [];
   }
-  if (!projects.length) throw new Error("SYTEX_BAS_PROJECTS_MISSING");
-  progress(scope, projects.length);
+  if (!candidates.length) {
+    scope = "FNET";
+    candidates = (await databaseProjects().catch(() => [])).map(project => ({ project }));
+    if (!candidates.length) candidates = await discoverBas(config, fetcher, projectIds, onDiscovery);
+  }
+  if (!candidates.length) throw new Error("SYTEX_BAS_PROJECTS_MISSING");
+  progress(scope, candidates.length);
   // Query one project at a time to avoid competing with the regular synchronization.
-  for (const project of projects) {
+  for (const { project, forms, verifiedForm } of candidates) {
     let result: Result;
-    try { result = await exportProject(config, project, fetcher); }
-    catch (error) {
+    try {
+      const full = verifiedForm ? readForms(await sheet(config, fetcher, "formdata", project.id, "", [5_000])) : forms;
+      if (verifiedForm && !full?.some(form => form.code === verifiedForm)) throw new Error("SYTEX_HISTORICAL_FORMS_INCOMPLETE");
+      result = await exportProject(config, project, fetcher, full);
+    } catch (error) {
       result = { loads: [], summary: { project, loads: 0, forms: 0, undated: 0, conflicts: 0, error: knownError(error) } };
     }
-    progress(scope, projects.length, result);
+    progress(scope, candidates.length, result);
   }
 }
 
@@ -164,7 +206,7 @@ export function startBasFuelExport(owner: string): BasFuelExportStatus {
       if (!previous) current.loads.set(row.id, row);
     }
     current.status.loads = current.loads.size;
-  })).catch((error: unknown) => { current.status.error = knownError(error); }).finally(() => {
+  }, fetch, knownBasProjects, discovery => { current.status.discovery = discovery; })).catch((error: unknown) => { current.status.error = knownError(error); }).finally(() => {
     current.status.running = false;
     current.status.finishedAt = new Date().toISOString();
     current.status.downloadable = current.status.projects.some(project => !project.error) || current.loads.size > 0;
