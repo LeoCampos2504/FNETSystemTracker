@@ -97,3 +97,19 @@ it("discovers BAS from configured IDs when the project endpoint and local catalo
   expect(called.filter(url => url.includes("/api/formdata/") && url.includes("project=9") && !url.includes("plan_date"))).toHaveLength(0);
   expect(called.filter(url => url.includes("/api/entryanswerdata/"))).toHaveLength(1);
 });
+
+it("keeps good historical forms after encountering incomplete source rows", async () => {
+  const progress = vi.fn<Parameters<typeof exportBasFuel>[1]>();
+  const fetcher = vi.fn<typeof fetch>(async input => {
+    const url = new URL(String(input));
+    if (url.pathname === "/api/project/") return json({ results: [project] });
+    if (url.pathname === "/api/formdata/") return json([
+      formHeaders,
+      [form[0], form[1], form[2], null, ...form.slice(4)],
+      [null, "fila sin código de FO", ...form.slice(2)],
+    ]);
+    return json(answers);
+  });
+  await exportBasFuel(config, progress, fetcher);
+  expect(progress.mock.calls[1][2]?.summary).toMatchObject({ loads: 2, forms: 1, unidentified: 1, error: null });
+});

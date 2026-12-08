@@ -185,7 +185,7 @@ export async function parseSytexSupplyExport(bytes: Uint8Array): Promise<SytexSu
   return parseSytexSupplyRows(rows);
 }
 
-export function parseSytexFormRows(rows: unknown[][]): SytexFormContext[] {
+export function parseSytexFormRows(rows: unknown[][], historical?: { project?: string; onUnidentified: () => void }): SytexFormContext[] {
   if (rows.length < 2) throw new Error("SYTEX_EXPORT_FORMS_EMPTY");
   if (rows.length > MAX_ROWS + 1) throw new Error("SYTEX_EXPORT_TOO_MANY_ROWS");
   const headers = headerKeys(rows[0]);
@@ -193,11 +193,16 @@ export function parseSytexFormRows(rows: unknown[][]): SytexFormContext[] {
     if (headers.filter(header => header === normalize(key)).length !== 1) throw new Error("SYTEX_EXPORT_FORM_HEADERS_INVALID");
   }
   const get = (row: unknown[], key: string) => text(row[headers.indexOf(normalize(key))]) ?? "";
-  const forms = new Map<string, SytexFormContext>();
+  const forms = new Map<string, SytexFormContext>(), conflicted = new Set<string>();
   for (const row of rows.slice(1)) {
-    if (!row.some(cell => cell !== null && cell !== "")) continue;
-    const code = exactFormReference(get(row, "Código")), project = get(row, "Proyecto");
-    if (!code || !project) throw new Error("SYTEX_EXPORT_FORM_PROJECT_MISSING");
+    if (!row.some(cell => cell != null && cell !== "")) continue;
+    const code = exactFormReference(get(row, "Código")), project = get(row, "Proyecto") || historical?.project;
+    if (!code || !project) {
+      if (!historical) throw new Error("SYTEX_EXPORT_FORM_PROJECT_MISSING");
+      historical.onUnidentified();
+      continue;
+    }
+    if (conflicted.has(code)) continue;
     const template = normalize(get(row, "Plantilla"));
     const value = { code, project, type: template.includes("correctivo") ? "CORRECTIVO" : template.includes("preventivo") ? "PREVENTIVO" : "OTRO",
       siteCode: get(row, "Códigos de sitios afectados"), siteName: get(row, "Nombres de sitios afectados"),
@@ -207,7 +212,13 @@ export function parseSytexFormRows(rows: unknown[][]): SytexFormContext[] {
       ...(/^TA-\d{2}-\d{6}$/.test(get(row, "Tarea").toUpperCase()) ? { taskCode: get(row, "Tarea").toUpperCase() } : {}),
       ...(day(get(row, "Fecha de plan")) ? { planDate: day(get(row, "Fecha de plan")) as string } : {}) };
     const previous = forms.get(code);
-    if (previous && JSON.stringify(previous) !== JSON.stringify(value)) throw new Error("SYTEX_EXPORT_FORM_CONFLICT");
+    if (previous && JSON.stringify(previous) !== JSON.stringify(value)) {
+      if (!historical) throw new Error("SYTEX_EXPORT_FORM_CONFLICT");
+      historical.onUnidentified();
+      conflicted.add(code);
+      forms.delete(code);
+      continue;
+    }
     forms.set(code, value);
   }
   return [...forms.values()];
