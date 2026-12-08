@@ -209,7 +209,7 @@ export function parseSytexFormRows(rows: unknown[][], historical?: { project?: s
       description: get(row, "Nombre"), technicians: [...new Set([get(row, "Asignado a"), get(row, "Usuario colaborador")].filter(Boolean))],
       ...(headers.includes("enlace") && imageUrl(get(row, "Enlace")) ? { link: get(row, "Enlace") } : {}),
       ...(get(row, "Estado") ? { status: get(row, "Estado") } : {}),
-      ...(/^TA-\d{2}-\d{6}$/.test(get(row, "Tarea").toUpperCase()) ? { taskCode: get(row, "Tarea").toUpperCase() } : {}),
+      ...(/^TA-\d{2}-\d{5,6}$/.test(get(row, "Tarea").toUpperCase()) ? { taskCode: get(row, "Tarea").toUpperCase() } : {}),
       ...(day(get(row, "Fecha de plan")) ? { planDate: day(get(row, "Fecha de plan")) as string } : {}) };
     const previous = forms.get(code);
     if (previous && JSON.stringify(previous) !== JSON.stringify(value)) {
@@ -235,7 +235,7 @@ export function parseSytexTaskRows(rows: unknown[][]): SytexFormContext[] {
   for (const row of rows.slice(1)) {
     if (!row.some(cell => cell !== null && cell !== "")) continue;
     const code = get(row, "Código").toUpperCase(), project = get(row, "Proyecto");
-    if (!/^TA-\d{2}-\d{6}$/.test(code) || !project) continue;
+    if (!/^TA-\d{2}-\d{5,6}$/.test(code) || !project) continue;
     if (!/correctiv|\bmcc/.test(normalize(`${project} ${get(row, "Tipo de tarea")} ${get(row, "Plantilla de la tarea")}`))) continue;
     tasks.set(code, { code, project, type: "CORRECTIVO", siteCode: get(row, "Códigos de sitios afectados"), siteName: get(row, "Nombres de sitios afectados"),
       description: get(row, "Descripción de la tarea") || get(row, "Tipo de tarea") || code,
@@ -262,7 +262,7 @@ export function parseSytexTaskDates(rows: unknown[][]): Map<string, SytexTaskDat
   if (codeColumn < 0) return result;
   for (const row of rows.slice(1)) {
     const code = text(row[codeColumn])?.toUpperCase() ?? "";
-    if (/^TA-\d{2}-\d{6}$/.test(code)) result.set(code, taskDates(row, headers));
+    if (/^TA-\d{2}-\d{5,6}$/.test(code)) result.set(code, taskDates(row, headers));
   }
   return result;
 }

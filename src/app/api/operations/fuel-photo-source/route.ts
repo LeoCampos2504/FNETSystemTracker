@@ -13,7 +13,7 @@ export async function GET(request: Request) {
   const actor = session.actor;
   if (!actor.user.active || actor.user.role !== 'ADMIN' || actor.allowed !== null || actor.ctic) return NextResponse.json({ code: 'FORBIDDEN' }, { status: 403, headers: privateHeaders });
   const query = new URL(request.url).searchParams, code = query.get('form') ?? '', index = query.get('index') ?? '';
-  if (!/^FO-\d{2}-\d{6}$/.test(code) || !/^\d+(?:\.\d+[A-Z]?)+$/.test(index)) return NextResponse.json({ code: 'INVALID_SOURCE_REFERENCE' }, { status: 422, headers: privateHeaders });
+  if (!/^FO-\d{2}-\d{5,6}$/.test(code) || !/^\d+(?:\.\d+[A-Z]?)+$/.test(index)) return NextResponse.json({ code: 'INVALID_SOURCE_REFERENCE' }, { status: 422, headers: privateHeaders });
   try {
     if (!(await catalog(actor)).tasks.some(t => t.code === code)) return NextResponse.json({ code: 'FORM_NOT_FOUND' }, { status: 404, headers: privateHeaders });
     if (Date.now() - lastRead < 30000) return NextResponse.json({ code: 'TRY_LATER' }, { status: 429, headers: privateHeaders });

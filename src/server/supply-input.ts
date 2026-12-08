@@ -18,7 +18,7 @@ export const invoiceInput = z.object({
 });
 export const invoiceStatusInput = z.object({ version: z.number().int().nonnegative(), action: z.enum(["DOWNLOADED", "UPLOAD_CONFIRMED", "RESET_DOWNLOAD", "RESET_UPLOAD"]), intraReference: optionalText });
 export const handoffInput = z.object({ requestKey: uuid, lineId: uuid, version: z.number().int().nonnegative(), technician: z.string().trim().min(2).max(200), quantity: positiveQuantity, site: optionalText, assignedDate: day, reminderDays: z.number().int().min(1).max(365) });
-const formInput = z.object({ formCode: z.string().trim().toUpperCase().regex(/^FO-\d{2}-\d{6}$/), quantity: positiveQuantity });
+const formInput = z.object({ formCode: z.string().trim().toUpperCase().regex(/^FO-\d{2}-\d{5,6}$/), quantity: positiveQuantity });
 export const movementInput = z.discriminatedUnion("action", [
   z.object({ action: z.literal("CONSUMPTION"), requestKey: uuid, version: z.number().int().nonnegative(), usedDate: day, exhausted: z.boolean(), forms: z.array(formInput).min(1).max(50), notes: optionalText }),
   z.object({ action: z.literal("RETURN"), requestKey: uuid, version: z.number().int().nonnegative(), usedDate: day, quantity: positiveQuantity, notes: z.string().trim().min(3).max(500) }),

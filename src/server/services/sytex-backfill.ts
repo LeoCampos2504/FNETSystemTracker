@@ -30,7 +30,8 @@ export async function zoneProjects(config: Config, zone: string, from: string, f
   for (let offset = 0; offset < ids.length; offset += 4) {
     const batch = await Promise.all(ids.slice(offset, offset + 4).map(async (id) => {
       const rows = await sheet(config, fetcher, "formdata", id, `plan_date__gte=${from}`, [5_000]).catch(() => [] as unknown[][]);
-      const form = parseSytexFormRows(rows.length === 1 ? [rows[0], []] : rows).find((f) => ofZone(f.project, zone));
+      // A row that cannot be read must not hide the whole project: only the project name is needed here.
+      const form = parseSytexFormRows(rows.length === 1 ? [rows[0], []] : rows, { onUnidentified: () => undefined }).find((f) => ofZone(f.project, zone));
       return form ? { id, name: form.project } : null;
     }));
     for (const project of batch) if (project) found.push(project);

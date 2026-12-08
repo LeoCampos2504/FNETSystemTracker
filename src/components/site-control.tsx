@@ -260,7 +260,7 @@ function FuelLoads({ rows, onOpen, onToggle, onRecoverDate, savingId="", intra }
         <small>{load.origin || 'Sin origen'} · {load.evidence === "SUPPLY_DECLARATION" ? "Insumo declarado" : load.source}</small>
         {load.dateBasis === "FORM_DATE" && <small>Fecha informada en el formulario</small>}
         {load.dateBasis === "FORM_START" && <small>Inicio informado en el formulario</small>}
-        {!load.date && onRecoverDate && /^FO-\d{2}-\d{6}$/.test(load.formCode) && load.siteCode &&
+        {!load.date && onRecoverDate && /^FO-\d{2}-\d{5,6}$/.test(load.formCode) && load.siteCode &&
           <button type="button" className={c.inlineButton} disabled={!!savingId} onClick={() => onRecoverDate(load)}>{savingId === load.id ? "Consultando Sytex…" : "Recuperar fecha"}</button>}
         {load.possibleDuplicate && <small>Posible carga repetida · revisar</small>}
       </td>
