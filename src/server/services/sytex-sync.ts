@@ -96,7 +96,7 @@ export function syncWindows(now = new Date()): string[] {
   return windows;
 }
 
-class SytexError extends Error { constructor(public code: string, public detail = "") { super(code); } }
+export class SytexError extends Error { constructor(public code: string, public detail = "") { super(code); } }
 
 async function request(config: Config, fetcher: Fetcher, path: string, accept: string): Promise<Response> {
   let response: Response;
@@ -120,9 +120,9 @@ async function request(config: Config, fetcher: Fetcher, path: string, accept: s
   return response;
 }
 
-async function listProjects(config: Config, fetcher: Fetcher): Promise<{ id: number; name: string }[]> {
+export async function listProjects(config: Config, fetcher: Fetcher, searches = PROJECT_SEARCHES): Promise<{ id: number; name: string }[]> {
   const found = new Map<number, string>();
-  for (const search of PROJECT_SEARCHES) {
+  for (const search of searches) {
     let path: string | null = `/api/project/?q=${search}&limit=200`;
     for (let page = 0; path && page < 20; page++) {
       const body = await (await request(config, fetcher, path, "application/json")).json() as { next?: string | null; results?: { id?: unknown; name?: unknown }[] };
@@ -137,8 +137,8 @@ async function listProjects(config: Config, fetcher: Fetcher): Promise<{ id: num
 
 const RETRY_WAITS_MS = [5_000, 20_000];
 /** One export. A busy or timed-out Sytex (429 or 5xx) is asked again after a pause before giving up. */
-async function sheet(config: Config, fetcher: Fetcher, kind: "formdata" | "entryanswerdata" | "taskdata", projectId: number, window: string, waits = RETRY_WAITS_MS): Promise<unknown[][]> {
-  const path = `/api/${kind}/?org_id=${encodeURIComponent(config.organization)}&${window}&project=${projectId}`;
+export async function sheet(config: Config, fetcher: Fetcher, kind: "formdata" | "entryanswerdata" | "taskdata", projectId: number, window: string, waits = RETRY_WAITS_MS): Promise<unknown[][]> {
+  const path = `/api/${kind}/?org_id=${encodeURIComponent(config.organization)}${window ? "&" + window : ""}&project=${projectId}`;
   for (let attempt = 0; ; attempt++) {
     try {
       const response = await request(config, fetcher, path, "*/*");

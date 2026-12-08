@@ -11,6 +11,7 @@ import c from "./site-control.module.css";
 import { IntraStockControl } from './intra-stock-control';
 import { IntraTransactionControl, useIntraTransactions } from './intra-transaction-control';
 import { FuelDischargeDetail, FuelInvoiceStock, type FuelIntra } from './fuel-discharge-panel';
+import { BasFuelExport } from "./bas-fuel-export";
 import { fuelDischarge } from '@/lib/fuel-discharge';
 
 type Tab = "summary" | "service" | "air" | "fuel";
@@ -149,6 +150,7 @@ export function SiteControlView() {
       {tab === "service" && <Services rows={services} sites={sites} onOpen={setOpen} />}
       {tab === "air" && <AirFilters rows={sites} onOpen={setOpen} />}
       {tab === "fuel" && <>
+        {zones.data?.admin && <BasFuelExport />}
         <p className={s.note}>Una fila por carga, ordenada por realización: fecha de carga, fecha del FO o inicio informado en el FO. No se usa la aprobación. Incluye preventivos, correctivos, ECP y otros orígenes sincronizados.</p>
         <label className={c.undated}><input type="checkbox" checked={includeUndated} onChange={event => setIncludeUndated(event.target.checked)}/> Incluir cargas sin fecha en Sytex</label>
         <h2 className={c.subhead}>Litros controlados por operación</h2>
