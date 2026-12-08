@@ -5,7 +5,7 @@ vi.mock("@/server/prisma", () => ({ getPrismaClient: () => ({ $executeRaw: mocks
 vi.mock("@/server/services/sytex-supply-imports", () => ({ saveSytexSupplyExport: mocks.save }));
 // Each fake response carries its rows as JSON instead of a real workbook.
 vi.mock("read-excel-file/node", () => ({ readSheet: async (bytes: Buffer) => JSON.parse(bytes.toString("utf8")) }));
-import { configuredProjectIds, historicalFormDateAnswers, runSytexSync, syncWindowStart, syncWindows, sytexConfig, sytexSettings } from "./sytex-sync";
+import { configuredProjectIds, historicalFormDateAnswers, monthlyWindows, runSytexSync, syncWindowStart, syncWindows, sytexConfig, sytexSettings } from "./sytex-sync";
 
 const config = { baseUrl: "https://sytex.example.invalid", authorization: "Token secret", organization: "1" };
 const formHeaders = ["Código", "Nombre", "Plantilla", "Proyecto", "Códigos de sitios afectados", "Nombres de sitios afectados", "Asignado a", "Usuario colaborador"];
@@ -142,6 +142,8 @@ describe("direct Sytex synchronization", () => {
   });
   it("asks month by month and retries an export that Sytex could not serve at first", async () => {
     expect(syncWindows(new Date("2026-03-10T15:00:00Z"))).toEqual(["plan_date__gte=2026-01-01&plan_date__lte=2026-01-31", "plan_date__gte=2026-02-01&plan_date__lte=2026-02-28", "plan_date__gte=2026-03-01"]);
+    expect(monthlyWindows("2025-12-01", "2026-02-01")).toEqual(["plan_date__gte=2025-12-01&plan_date__lte=2025-12-31", "plan_date__gte=2026-01-01&plan_date__lte=2026-01-31"]);
+    expect(monthlyWindows("2026-10-01", "2026-10-01")).toEqual([]);
     let failures = 1;
     const flaky = (async (input: string | URL | Request, init?: RequestInit) => {
       if (String(input).includes("/api/entryanswerdata/") && failures-- > 0) return new Response("", { status: 504 });

@@ -96,6 +96,23 @@ export function syncWindows(now = new Date()): string[] {
   return windows;
 }
 
+/** One closed window per calendar month, from the month of `from` up to (not including) the month of `until` (YYYY-MM…). */
+export function monthlyWindows(from: string, until: string): string[] {
+  const windows: string[] = [];
+  let [year, month] = from.split("-").map(Number);
+  const [endYear, endMonth] = until.split("-").map(Number);
+  while (year < endYear || (year === endYear && month < endMonth)) {
+    const last = new Date(Date.UTC(year, month, 0)).getUTCDate(), prefix = `${year}-${String(month).padStart(2, "0")}`;
+    windows.push(`plan_date__gte=${prefix}-01&plan_date__lte=${prefix}-${String(last).padStart(2, "0")}`);
+    month++;
+    if (month > 12) { month = 1; year++; }
+  }
+  return windows;
+}
+
+/** Set while a historical backfill writes into the same tables: the regular synchronization waits for it. */
+export const backfill = { running: false };
+
 export class SytexError extends Error { constructor(public code: string, public detail = "") { super(code); } }
 
 async function request(config: Config, fetcher: Fetcher, path: string, accept: string): Promise<Response> {
@@ -170,11 +187,16 @@ async function inBatches<T, R>(items: T[], work: (item: T) => Promise<R>, size =
 }
 
 const hasRows = (rows: unknown[][]) => rows.slice(1).some((row) => row.some((cell) => cell !== null && cell !== ""));
-export async function runSytexSync(userId: string, config: Config, fetcher: Fetcher = fetch, now = new Date(), waits = RETRY_WAITS_MS, onProgress: (done: number, total: number) => void = () => undefined, quick = false) {
-  const since = syncWindowStart(now);
+/**
+ * A run limited to some projects and windows (the historical backfill of one zone, one month at a time).
+ */
+export type SyncScope = { projects: { id: number; name: string }[]; windows: string[] };
+
+export async function runSytexSync(userId: string, config: Config, fetcher: Fetcher = fetch, now = new Date(), waits = RETRY_WAITS_MS, onProgress: (done: number, total: number) => void = () => undefined, quick = false, scope?: SyncScope) {
+  const since = (scope && scope.windows.map((window) => window.match(/plan_date__gte=(\d{4}-\d{2}-\d{2})/)?.[1] ?? "").filter(Boolean).sort()[0]) || syncWindowStart(now);
   // A quick pass asks only for the current month; the closed month is saved by a full pass and stays untouched.
-  const windows = quick ? syncWindows(now).slice(-1) : syncWindows(now);
-  const projects = await listProjects(config, fetcher).catch((error: unknown) => {
+  const windows = scope ? scope.windows : quick ? syncWindows(now).slice(-1) : syncWindows(now);
+  const projects = scope ? scope.projects : await listProjects(config, fetcher).catch((error: unknown) => {
     if (error instanceof SytexError && error.code === "SYTEX_CREDENTIAL_REJECTED") return configuredProjectIds().map((id) => ({ id, name: "" }));
     throw error;
   });
@@ -285,7 +307,7 @@ async function dropSupersededRows(importId: string) {
 /** Starts one synchronization in the background; a second request while it runs only reports the status. */
 export function startSytexSync(userId: string): SytexSyncStatus {
   const settings = sytexSettings();
-  if (!settings || state.running) return sytexSyncStatus();
+  if (!settings || state.running || backfill.running) return sytexSyncStatus();
   state.running = true; state.startedAt = new Date().toISOString(); state.error = null; state.errorDetail = null; state.progress = null;
   const quick = Date.now() - lastFullAt < FULL_EVERY_MS, startedFull = Date.now();
   void sytexConfig(settings).then((config) => runSytexSync(userId, config, fetch, new Date(), RETRY_WAITS_MS, (done, total) => { state.progress = { done, total }; }, quick))

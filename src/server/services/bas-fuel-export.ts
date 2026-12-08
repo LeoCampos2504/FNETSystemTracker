@@ -55,7 +55,7 @@ function formatLoads(rows: unknown[][], forms: SytexFormContext[]): { loads: Exp
     return { ...load, project: form.project, link: links.get(form.code) ?? null,
       origin: isEcp(form.description) || isEcp(form.project) ? "ECP" : form.type, source: "Sytex" as const };
   });
-  const declared = ecpFuelFromSupplies(supplies, ecpForms, answers, links);
+  const declared = ecpFuelFromSupplies(supplies, ecpForms, answers, links, new Set(measured.filter(load => (load.liters ?? 0) > 0).map(load => load.formCode)));
   const loads = reconcileFuelLoads([...measured, ...declared]).map(load => {
     const identity = JSON.parse(load.id.slice(load.id.indexOf(":") + 1)) as [string, string, string];
     return { ...load, status: byCode.get(load.formCode)?.status, group: identity[1], index: identity[2] };
@@ -233,7 +233,7 @@ export function basFuelCsv(rows: ExportLoad[]): string {
   const records = [...rows].sort((a, b) => (b.date ?? "").localeCompare(a.date ?? "") || a.formCode.localeCompare(b.formCode)).map(row => [
     row.date, row.dateBasis ? dates[row.dateBasis] : "", row.reportedAt, row.formCode, row.siteCode, row.siteName, !row.siteCode || /[,;]/.test(row.siteCode) ? "Sin sitio único, revisar" : "", row.project, row.origin, row.status,
     row.liters, row.fuel, row.hourmeter, row.levelBefore, row.levelAfter, row.group, row.index, row.link,
-    row.evidence ? "Consumo declarado en ECP" : "Carga informada en formulario", row.possibleDuplicate ? "Sí, revisar" : "",
+    row.evidence ? (row.origin === "ECP" ? "Consumo declarado en ECP" : "Gasoil declarado como insumo") : "Carga informada en formulario", row.possibleDuplicate ? "Sí, revisar" : "",
   ]);
   return "\uFEFF" + [headers, ...records].map(line => line.map(cell).join(";")).join("\r\n") + "\r\n";
 }

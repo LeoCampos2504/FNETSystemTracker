@@ -129,19 +129,26 @@ export type FormSupply = { formCode: string; description: string; quantity: stri
 /** Civil ECP declares consumption in its supply table, not in the tank-load questionnaire.
  * Keep every original line; neither machine identity nor tank readings can be inferred from it.
  */
-export function ecpFuelFromSupplies(supplies: FormSupply[], tasks: { code: string; description: string; siteCode: string; siteName: string; project: string }[], answers: StoredAnswer[], links: Map<string, string | null>): SiteFuelLoad[] {
-  const contexts = new Map(tasks.filter(t => /\becp\b/.test(fold(t.description))).map(t => [t.code, t]));
+export function ecpFuelFromSupplies(supplies: FormSupply[], tasks: { code: string; description: string; siteCode: string; siteName: string; project: string; type?: string }[], answers: StoredAnswer[], links: Map<string, string | null>, measuredForms: ReadonlySet<string> = new Set()): SiteFuelLoad[] {
+  const isEcpTask = (t: { description: string }) => /\becp\b/.test(fold(t.description));
+  const contexts = new Map(tasks.map(t => [t.code, t]));
   const dates = formExecutionDates(answers);
   return supplies.flatMap(item => {
     const task = contexts.get(item.formCode), description = fold(item.description);
+    if (!task) return [];
+    const ecp = isEcpTask(task);
+    // ECP lists bought and used diesel: only the used quantity counts. Elsewhere (correctives in BAS, for example)
+    // technicians declare the diesel they loaded as an insumo ("Gas oil" + "Cantidad") instead of the tank questions;
+    // it counts only when the form has no tank-load answer, so a load is never counted twice.
+    if (ecp ? !item.usedQuantity : measuredForms.has(item.formCode)) return [];
     // Nafta/2T may be lawnmower supplies. Parts, purchases and capacity are not consumed diesel.
-    if (!task || !item.usedQuantity || !item.groupName || !item.position || !/insumo/.test(fold(item.groupName)) ||
-      !/^(?:diesel|gasoil)\b/.test(description) || /filtro|aceite|bidon|envase|capacidad|comprad|solicitad/.test(description)) return [];
+    if (!item.groupName || !item.position || !/insumo/.test(fold(item.groupName)) ||
+      !/^(?:diesel|gas ?oil|infinia)\b/.test(description) || /filtro|aceite|bidon|envase|capacidad|comprad|solicitad|bombin|manguera|bomba|aditivo|pasta/.test(description)) return [];
     const liters = answerNumber(item.quantity), siteCode = task.siteCode.trim().toUpperCase();
     if (!liters || liters <= 0 || !siteCode || siteCode.includes(",")) return [];
     return [{ id: "sytex-supply:" + JSON.stringify([item.formCode, item.groupName, item.position]), formCode: item.formCode,
       siteCode, siteName: task.siteName, project: task.project, ...dates(item.formCode, siteCode),
-      liters, fuel: item.description, levelBefore: null, levelAfter: null, hourmeter: null, origin: "ECP",
+      liters, fuel: item.description, levelBefore: null, levelAfter: null, hourmeter: null, origin: ecp ? "ECP" : task.type || "Sytex",
       evidence: "SUPPLY_DECLARATION" as const, source: "Sytex" as const, link: links.get(item.formCode) ?? null }];
   });
 }
@@ -248,7 +255,8 @@ export async function siteControl(actor: OperationsActor): Promise<SiteControl> 
     const siteCode = (r.codigo_sitio ?? "").trim().toUpperCase();
     return { id: "n8n:" + r.id.toString(), formCode: r.formulario, siteCode, siteName: r.nombre_sitio ?? "", project: projectOf(r.formulario, siteCode), ...executionDates(r.formulario, siteCode), reportedAt: r.fecha_evento?.toISOString() ?? null, liters: r.litros_cargados === null ? null : Number(r.litros_cargados), fuel: r.combustible, levelBefore: r.nivel_antes?.toString() ?? null, levelAfter: r.nivel_final?.toString() ?? null, hourmeter: r.horometro?.toString() ?? null, origin: r.origen, source: "n8n" as const, link: link.get(r.formulario) ?? null };
   });
-  const declared = ecpFuelFromSupplies(supplies, c.tasks, answers, link);
+  const measuredForms = new Set([...fromSytex, ...fromN8n].filter((load) => (load.liters ?? 0) > 0).map((load) => load.formCode));
+  const declared = ecpFuelFromSupplies(supplies, c.tasks, answers, link, measuredForms);
   const fuel = await attachFuelReviews(reconcileFuelLoads([...fromSytex, ...fromN8n, ...declared].filter((load) => visible(load.project))));
 
   const serviceDate = new Map(facts.filter((f) => f.kind === "SERVICE_GE").map((f) => [f.formCode, f.lastDate.toISOString().slice(0, 10)]));

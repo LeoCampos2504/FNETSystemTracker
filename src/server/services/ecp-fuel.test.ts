@@ -16,10 +16,16 @@ describe('ECP fuel declared as used supplies', () => {
   it('excludes lawnmower gasoline, oil, parts and purchased supplies', () => {
     expect(read(['Nafta Super','5 litros de nafta super','Aceite 2T','Tanza','Filtro diesel','Diesel comprado','Diesel envase'].map((s,i)=>supply(s,i)))).toEqual([]);
   });
-  it('does not turn supplies of unrelated templates or ambiguous multi-site forms into ECP consumption', () => {
-    const items=[supply('Gasoil',1)];
-    expect(ecpFuelFromSupplies(items,[{...task,description:'Otro formulario'}],[],new Map())).toEqual([]);
-    expect(ecpFuelFromSupplies(items,[{...task,siteCode:'ST00001, ST00002'}],[],new Map())).toEqual([]);
+  it('counts diesel declared as an insumo in other forms only when the form has no tank-load answer', () => {
+    const corrective={...task,description:'Correctivo Civil Integral',type:'CORRECTIVO',project:'BAS - MCCIntegral'};
+    const item={...supply('Gas oil',1,'151'),usedQuantity:false};
+    const [row]=ecpFuelFromSupplies([item],[corrective],[],new Map());
+    expect(row).toMatchObject({liters:151,origin:'CORRECTIVO',evidence:'SUPPLY_DECLARATION',project:'BAS - MCCIntegral'});
+    expect(ecpFuelFromSupplies([item],[corrective],[],new Map(),new Set([task.code]))).toEqual([]);
+    expect(ecpFuelFromSupplies(['Bombin de gasoil','Manguera gasoil','Nafta'].map((d,i)=>supply(d,i)),[corrective],[],new Map())).toEqual([]);
+  });
+  it('does not turn ambiguous multi-site forms into consumption', () => {
+    expect(ecpFuelFromSupplies([supply('Gasoil',1)],[{...task,siteCode:'ST00001, ST00002'}],[],new Map())).toEqual([]);
   });
   it('requires explicit quantity-used evidence, not a purchase or a generic amount', () => {
     expect(read([{...supply('Diesel',1),usedQuantity:false},{...supply('Diesel',2),usedQuantity:undefined}])).toEqual([]);

@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import type { BasFuelExportStatus } from "@/server/services/bas-fuel-export";
+import type { SytexBackfillStatus } from "@/server/services/sytex-backfill";
 import { Feedback, opCall } from "./operations-common";
 import s from "./operations.module.css";
 
@@ -41,6 +42,7 @@ export function BasFuelExport() {
 
   const issues = (status?.discovery?.unresolved.length ?? 0) > 0 || status?.projects.some(project => project.error || project.conflicts || project.unidentified);
   return <div className={s.note}>
+    <HistoryBackfill />
     <button type="button" disabled={starting || running} onClick={() => void start()}>
       {starting || running ? "Consultando Sytex…" : "Exportar histórico de BAS desde Sytex"}
     </button>
@@ -59,4 +61,45 @@ export function BasFuelExport() {
       {status.downloadable && <a href={endpoint + "?csv=1"} download>Descargar CSV de BAS</a>}
     </div>}
   </div>;
+}
+
+const backfillEndpoint = "/api/sytex/backfill";
+const backfillMessages: Record<string, string> = {
+  SYTEX_SYNC_RUNNING: "La sincronización de Sytex está en curso. Volvé a intentar cuando termine.",
+  SYTEX_NOT_CONFIGURED: "El servidor no tiene configurada la conexión con Sytex.",
+  SYTEX_CREDENTIAL_REJECTED: "Sytex rechazó la conexión del servidor.",
+  SYTEX_ZONE_PROJECTS_MISSING: "No se pudieron identificar los proyectos BAS en Sytex.",
+};
+
+/** Brings the months the regular synchronization no longer asks for, so this screen shows every BAS load of the year. */
+function HistoryBackfill() {
+  const [status, setStatus] = useState<SytexBackfillStatus | null>(null);
+  const [error, setError] = useState("");
+  const running = status?.running;
+  useEffect(() => {
+    let active = true;
+    const update = () => {
+      void opCall<SytexBackfillStatus>(backfillEndpoint).then(next => { if (active) { setStatus(next); setError(""); } })
+        .catch(err => { if (active) setError(err.message); });
+    };
+    if (running === undefined) update();
+    const poll = running ? window.setInterval(update, 5000) : undefined;
+    return () => { active = false; window.clearInterval(poll); };
+  }, [running]);
+  async function start() {
+    setError("");
+    try { setStatus(await opCall<SytexBackfillStatus>(backfillEndpoint, { zone: "BAS" })); }
+    catch (err) { setError(err instanceof Error ? err.message : "No se pudo iniciar la carga del histórico."); }
+  }
+  return <>
+    <button type="button" disabled={running} onClick={() => void start()}>
+      {running ? "Trayendo histórico de BAS…" : "Traer histórico de BAS a Control de sitios"}
+    </button>
+    <Feedback error={error || (status?.error ? backfillMessages[status.error] ?? `No se completó la carga (${status.error}).` : "")} />
+    {running && <p role="status">{status.total ? `${status.done} de ${status.total} meses consultados` : "Identificando proyectos BAS…"}</p>}
+    {!running && status?.finishedAt && !status.error && <p aria-live="polite">
+      Histórico de {status.zone} guardado desde {status.from}: {status.forms} formularios en {status.projects.length} proyectos.
+      {status.failed.length > 0 && ` Quedaron pendientes: ${status.failed.join(", ")}.`} Actualizá la pantalla para ver las cargas.
+    </p>}
+  </>;
 }
