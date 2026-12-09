@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Camera, CheckCircle2, Fuel, ImagePlus, LogOut, RefreshCw, Send, Truck, UserPlus, X, Zap, Package } from 'lucide-react';
 import { FUEL_PAYMENTS, FUEL_TYPES, fuelOperationLabels, fuelPaymentLabels, fuelStatusLabels, fuelTypeLabels, type FuelReportRow, type FuelStatus } from '@/lib/fuel-reports';
+import { DateRangeFilter, useDateRange } from './screen-filters';
 import s from './fuel-reports.module.css';
 
 const messages: Record<string, string> = {
@@ -71,8 +72,15 @@ function PhotoPicker({ label, photos, max, onAdd, onRemove }: { label: string; p
   </div>;
 }
 
-function LoadForm({ zones, onSaved }: { zones: string[]; onSaved: () => void }) {
-  const [form, setForm] = useState<FormState>(() => emptyForm(zones[0] ?? ''));
+/** Zone select: the known zones plus the current value, so an old or custom zone is never lost. */
+function ZoneSelect({ zones, value, onChange, name }: { zones: string[]; value?: string; onChange?: (zone: string) => void; name?: string }) {
+  const options = value && !zones.includes(value) ? [value, ...zones] : zones;
+  const props = value === undefined ? { defaultValue: '' } : { value };
+  return <select name={name} {...props} onChange={e => onChange?.(e.target.value)} required><option value="" disabled>Elegí la zona</option>{options.map(z => <option key={z} value={z}>{z}</option>)}</select>;
+}
+
+function LoadForm({ zones, ownZone, onSaved }: { zones: string[]; ownZone: string; onSaved: () => void }) {
+  const [form, setForm] = useState<FormState>(() => emptyForm(ownZone));
   const [requestId, setRequestId] = useState(() => crypto.randomUUID());
   const [ticket, setTicket] = useState<Photo[]>([]), [extras, setExtras] = useState<Photo[]>([]);
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [fields, setFields] = useState<Record<string, string>>({}), [notice, setNotice] = useState('');
@@ -136,8 +144,7 @@ function LoadForm({ zones, onSaved }: { zones: string[]; onSaved: () => void }) 
       <label>Medio de pago<select value={form.payment} onChange={set('payment')}>{FUEL_PAYMENTS.map(p => <option key={p} value={p}>{fuelPaymentLabels[p]}</option>)}</select></label>
       <label className={s.full}>Estación de servicio<input value={form.station} onChange={set('station')} required placeholder="YPF Machaca Güemes" />{fieldError('station')}</label>
       <label>N° de ticket <small>Evita cargas repetidas</small><input value={form.ticketNumber} onChange={set('ticketNumber')} />{fieldError('ticketNumber')}</label>
-      <label>Zona<input value={form.zone} onChange={set('zone')} required list="fuel-zones" />{fieldError('zone')}</label>
-      <datalist id="fuel-zones">{zones.map(z => <option key={z} value={z} />)}</datalist>
+      <label>Zona<ZoneSelect zones={zones} value={form.zone} onChange={zone => setForm(f => ({ ...f, zone }))} />{fieldError('zone')}</label>
       <label>Formulario Sytex <small>Opcional, FO-26-123456</small><input value={form.sytexForm} onChange={set('sytexForm')} autoCapitalize="characters" />{fieldError('sytexForm')}</label>
       <label className={s.full}>Observaciones <small>Opcional</small><textarea rows={2} value={form.notes} onChange={set('notes')} maxLength={1000} /></label>
       <div className={s.full}><span className={s.hint}>Fotos adicionales (opcional): tablero, tanque, nivel antes y después.</span>
@@ -207,9 +214,8 @@ function TechnicianAccounts({ zones }: { zones: string[] }) {
       <div className={s.grid}>
         <label>Nombre y apellido<input name="name" required maxLength={200} /></label>
         <label>Correo<input name="email" type="email" required maxLength={320} /></label>
-        <label>Zona<input name="zone" required list="fuel-zones-admin" maxLength={80} /></label>
+        <label>Zona<ZoneSelect zones={zones} name="zone" /></label>
         <label>Contraseña inicial <small>Mínimo 12 caracteres</small><input name="password" type="text" required minLength={12} maxLength={72} autoComplete="new-password" /></label>
-        <datalist id="fuel-zones-admin">{zones.map(z => <option key={z} value={z} />)}</datalist>
       </div>
       <div className={s.submitRow}><button className={s.primary} disabled={busy}><UserPlus size={16} /> Crear cuenta</button></div>
       <p className={s.hint}>El técnico entra desde la misma dirección de la app y va directo a esta pantalla. Su sesión dura 14 días y no ve el resto de la app.</p>
@@ -217,21 +223,22 @@ function TechnicianAccounts({ zones }: { zones: string[] }) {
     <section className={s.panel}>
       <h2>Técnicos habilitados</h2>
       {!rows.length ? <p className={s.empty}>Todavía no hay cuentas de técnicos.</p> : <div style={{ overflowX: 'auto' }}><table className={s.table}><thead><tr><th>Técnico</th><th>Correo</th><th>Zona</th><th>Estado</th><th /></tr></thead><tbody>
-        {rows.map(r => <tr key={r.id}><td>{r.name}</td><td>{r.email}</td><td>{r.zone}</td><td>{r.active ? 'Activo' : 'Deshabilitado'}</td>
-          <td><button disabled={busy} onClick={() => { const zone = window.prompt('Zona del técnico', r.zone)?.trim(); if (zone) void update(r, { zone }); }}>Cambiar zona</button> <button disabled={busy} className={r.active ? s.danger : undefined} onClick={() => update(r, { active: !r.active })}>{r.active ? 'Deshabilitar' : 'Habilitar'}</button></td></tr>)}
+        {rows.map(r => <tr key={r.id}><td>{r.name}</td><td>{r.email}</td><td><ZoneSelect zones={zones} value={r.zone} onChange={zone => { if (zone !== r.zone) void update(r, { zone }); }} /></td><td>{r.active ? 'Activo' : 'Deshabilitado'}</td>
+          <td><button disabled={busy} className={r.active ? s.danger : undefined} onClick={() => update(r, { active: !r.active })}>{r.active ? 'Deshabilitar' : 'Habilitar'}</button></td></tr>)}
       </tbody></table></div>}
     </section>
   </>;
 }
 
-type ListResponse = { rows: FuelReportRow[]; canReview: boolean; zones: string[] };
+type ListResponse = { rows: FuelReportRow[]; canReview: boolean; zones: string[]; ownZone: string };
 export function FuelReports({ userName, role }: { userName: string; role: string }) {
   const technician = role === 'TECHNICIAN';
   const [tab, setTab] = useState<'cargar' | 'mias' | 'bandeja' | 'tecnicos'>(technician ? 'cargar' : 'bandeja');
-  const [data, setData] = useState<ListResponse>({ rows: [], canReview: false, zones: [] });
-  const [filters, setFilters] = useState({ estado: 'PENDIENTE', zona: '', mes: '' });
+  const [data, setData] = useState<ListResponse>({ rows: [], canReview: false, zones: [], ownZone: '' });
+  const [filters, setFilters] = useState({ estado: 'PENDIENTE', zona: '' });
+  const range = useDateRange();
   const [revision, setRevision] = useState(0), [loaded, setLoaded] = useState(''), [error, setError] = useState('');
-  const query = technician ? '' : `?${new URLSearchParams(Object.entries(filters).filter(([, v]) => v)).toString()}`;
+  const query = technician ? '' : `?${new URLSearchParams(Object.entries({ ...filters, desde: range.from, hasta: range.to }).filter(([, v]) => v)).toString()}`;
   const requestKey = `${query}#${revision}`, loading = loaded !== requestKey;
   const load = useCallback(() => setRevision(v => v + 1), []);
   useEffect(() => {
@@ -250,19 +257,19 @@ export function FuelReports({ userName, role }: { userName: string; role: string
     </div>
     <header className={s.heading}><span className={s.heroIcon}><Fuel size={24} /></span><div><p className={s.eyebrow}>Control de combustible</p><h1>Cargas de combustible</h1><p>{technician ? 'Registrá cada carga con la foto del ticket. Coordinación la revisa desde acá.' : 'Cargas informadas por los técnicos: revisá la foto y marcá OK u Observar.'}</p></div></header>
     <nav className={s.tabs}>
-      {technician && <button aria-pressed={tab === 'cargar'} onClick={() => setTab('cargar')}>Registrar carga</button>}
+      {(technician || data.canReview) && <button aria-pressed={tab === 'cargar'} onClick={() => setTab('cargar')}>Registrar carga</button>}
       {technician && <button aria-pressed={tab === 'mias'} onClick={() => setTab('mias')}>Mis cargas{observedMine ? ` · ${observedMine} observada${observedMine > 1 ? 's' : ''}` : ''}</button>}
       {!technician && <button aria-pressed={tab === 'bandeja'} onClick={() => setTab('bandeja')}>Bandeja de revisión</button>}
       {role === 'ADMIN' && <button aria-pressed={tab === 'tecnicos'} onClick={() => setTab('tecnicos')}>Cuentas de técnicos</button>}
     </nav>
     {error && <div className={s.error}>{error}</div>}
-    {tab === 'cargar' && <LoadForm key={data.zones[0] ?? ''} zones={data.zones} onSaved={load} />}
+    {tab === 'cargar' && <LoadForm key={data.ownZone} zones={data.zones} ownZone={data.ownZone} onSaved={load} />}
     {tab === 'mias' && <section className={s.cards}>{loading ? <p className={s.empty}>Cargando…</p> : data.rows.length ? data.rows.map(r => <LoadCard key={r.id} row={r} reviewer={false} mine onChange={load} />) : <p className={s.empty}>Todavía no registraste cargas.</p>}</section>}
     {tab === 'bandeja' && <>
       <section className={s.panel}><div className={s.filters}>
         <label>Estado<select value={filters.estado} onChange={e => setFilters(f => ({ ...f, estado: e.target.value }))}><option value="PENDIENTE">Pendientes</option><option value="OBSERVADA">Observadas</option><option value="OK">Revisadas OK</option><option value="ANULADA">Anuladas</option><option value="TODAS">Todas</option></select></label>
         <label>Zona<select value={filters.zona} onChange={e => setFilters(f => ({ ...f, zona: e.target.value }))}><option value="">Todas</option>{data.zones.map(z => <option key={z} value={z}>{z}</option>)}</select></label>
-        <label>Mes<input type="month" value={filters.mes} onChange={e => setFilters(f => ({ ...f, mes: e.target.value }))} /></label>
+        <div className={s.dateFilter}><DateRangeFilter label="Fecha de carga" hint="Elegí un día, un rango o un mes" /></div>
         <button onClick={load} disabled={loading}><RefreshCw size={15} /> Actualizar</button>
       </div></section>
       <div className={s.summary}>

@@ -22,7 +22,9 @@ beforeEach(async () => {
   pg = new PGlite(); db = { query: async <T,>(sql: string, params: unknown[] = []) => (await pg.query<T>(sql, params)).rows };
   await pg.exec(`CREATE TABLE app_users(id UUID PRIMARY KEY,email TEXT UNIQUE,name TEXT,password_hash TEXT,role TEXT,active BOOLEAN DEFAULT true,updated_at TIMESTAMPTZ);
     CREATE TABLE app_sessions(id UUID PRIMARY KEY DEFAULT gen_random_uuid(),user_id UUID);
-    CREATE TABLE ops_ctic_users(user_id UUID PRIMARY KEY);`);
+    CREATE TABLE ops_ctic_users(user_id UUID PRIMARY KEY);
+    CREATE TABLE preventivos(proyecto TEXT); CREATE TABLE correctivos(proyecto TEXT);
+    INSERT INTO preventivos VALUES ('NON - MPC'),('BAS - MPC'),(NULL); INSERT INTO correctivos VALUES ('NON - MCC'),('juj');`);
   for (const u of [admin, coord, tech, other, ctic]) await pg.query('INSERT INTO app_users(id,email,name,role) VALUES($1,$2,$3,$4)', [u.id, `${u.id}@x.test`, u.name, u.role]);
   await pg.query('INSERT INTO ops_ctic_users VALUES($1)', [ctic.id]);
   await pg.exec(readFileSync(new URL('../../prisma/migrations/20261209_add_fuel_reports/migration.sql', import.meta.url), 'utf8'));
@@ -32,8 +34,9 @@ afterEach(async () => { await pg.close(); });
 
 it('saves a generator load with its ticket photo, normalized site and a self-describing file name', async () => {
   const { id } = await create(tech, {});
-  const { rows, zones } = await listFuelReports(db, tech);
-  expect(zones).toEqual(['Salta - Metán']);
+  const { rows, zones, ownZone } = await listFuelReports(db, tech);
+  expect(ownZone).toBe('Salta - Metán');
+  expect(zones).toEqual(['BAS', 'JUJ', 'NON', 'Salta - Metán']);
   expect(rows).toHaveLength(1);
   expect(rows[0]).toMatchObject({ id, status: 'PENDIENTE', siteCode: 'ST078', liters: 100, loadedAt: '2026-12-06T09:24', reporter: 'Técnico Uno' });
   expect(rows[0].files).toEqual([{ id: expect.any(String), kind: 'TICKET', fileName: '2026-12-06_GENERADOR_ST078_Ticket-0427_100L.jpg' }]);
@@ -88,8 +91,9 @@ it('lets coordinators review, keeps technicians to their own loads and CTIC acco
   const mine = (await listFuelReports(db, tech)).rows[0];
   expect(mine).toMatchObject({ status: 'OK', reviewComment: '', reviewedBy: 'Coordinación' });
   expect((await listFuelReports(db, coord, { status: 'PENDIENTE' })).rows).toHaveLength(1);
-  expect((await listFuelReports(db, coord, { month: '2026-11' })).rows).toHaveLength(0);
-  expect((await listFuelReports(db, coord, { month: '2026-12' })).rows).toHaveLength(2);
+  expect((await listFuelReports(db, coord, { from: '2026-11-01', to: '2026-12-05' })).rows).toHaveLength(0);
+  expect((await listFuelReports(db, coord, { from: '2026-12-06', to: '2026-12-06' })).rows).toHaveLength(2);
+  expect((await listFuelReports(db, coord, { from: '2026-12-07' })).rows).toHaveLength(0);
   await expect(fuelReportFile(db, other, mine.files[0].id)).rejects.toMatchObject({ code: 'NOT_FOUND' });
   expect((await fuelReportFile(db, coord, mine.files[0].id)).mime_type).toBe('image/jpeg');
 });

@@ -130,26 +130,40 @@ export async function createFuelReport(db: FuelDb, user: User, raw: FuelReportIn
 const filtersSchema = z.object({
   status: z.enum(['PENDIENTE', 'OK', 'OBSERVADA', 'ANULADA', 'TODAS']).default('TODAS'),
   zone: z.string().trim().max(80).default(''),
-  month: z.string().regex(/^\d{4}-\d{2}$/).or(z.literal('')).default(''),
+  from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).or(z.literal('')).default(''),
+  to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).or(z.literal('')).default(''),
 });
+/** Zone codes as the rest of the app shows them: the text before " - " in the Sytex project ("NON - MPC" → NON). */
+export function zoneOfProject(project: string) {
+  const cut = project.indexOf(' - ');
+  return (cut > 0 ? project.slice(0, cut) : project).trim().toUpperCase();
+}
+async function knownZones(db: FuelDb) {
+  const projects = await db.query<{ zone: string }>(`SELECT DISTINCT proyecto AS zone FROM preventivos WHERE proyecto IS NOT NULL
+    UNION SELECT DISTINCT proyecto FROM correctivos WHERE proyecto IS NOT NULL`);
+  // Zones already used in this module are kept as written.
+  const used = await db.query<{ zone: string }>('SELECT zone FROM fnet_fuel_technicians UNION SELECT DISTINCT zone FROM fnet_fuel_reports');
+  return [...new Set([...projects.map(r => zoneOfProject(r.zone)), ...used.map(r => r.zone)].filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es'));
+}
 export async function listFuelReports(db: FuelDb, user: User, raw: Partial<z.infer<typeof filtersSchema>> = {}) {
   assertActive(user);
   const f = filtersSchema.parse(raw);
   const reviewer = await canReview(db, user);
+  const zones = await knownZones(db);
   if (user.role === 'TECHNICIAN') {
     const rows = await loadRows(db, 'WHERE r.reporter_id=$1::uuid', [user.id], 100);
-    // The technician's own zone comes first so the form can default to it.
-    const zones = (await db.query<{ zone: string }>('SELECT zone FROM fnet_fuel_technicians WHERE user_id=$1::uuid', [user.id])).map(z => z.zone);
-    return { rows, canReview: false, zones };
+    // The form defaults to the technician's own zone.
+    const [own] = await db.query<{ zone: string }>('SELECT zone FROM fnet_fuel_technicians WHERE user_id=$1::uuid', [user.id]);
+    return { rows, canReview: false, zones, ownZone: own?.zone ?? '' };
   }
   if (!reviewer && user.role !== 'MANAGER') throw new FuelReportError('FORBIDDEN', 403);
   const where: string[] = [], values: unknown[] = [];
   if (f.status !== 'TODAS') { values.push(f.status); where.push(`r.status=$${values.length}`); }
   if (f.zone) { values.push(f.zone); where.push(`r.zone=$${values.length}`); }
-  if (f.month) { values.push(`${f.month}-01T00:00:00${AR_OFFSET}`); where.push(`r.loaded_at >= $${values.length}::timestamptz AND r.loaded_at < ($${values.length}::timestamptz + interval '1 month')`); }
+  if (f.from) { values.push(`${f.from}T00:00:00${AR_OFFSET}`); where.push(`r.loaded_at >= $${values.length}::timestamptz`); }
+  if (f.to) { values.push(`${f.to}T00:00:00${AR_OFFSET}`); where.push(`r.loaded_at < ($${values.length}::timestamptz + interval '1 day')`); }
   const rows = await loadRows(db, where.length ? `WHERE ${where.join(' AND ')}` : '', values);
-  const zones = (await db.query<{ zone: string }>('SELECT DISTINCT zone FROM (SELECT zone FROM fnet_fuel_reports UNION SELECT zone FROM fnet_fuel_technicians) z ORDER BY zone')).map(z => z.zone);
-  return { rows, canReview: reviewer, zones };
+  return { rows, canReview: reviewer, zones, ownZone: '' };
 }
 
 /** All callers must wrap this operation in one transaction. */
