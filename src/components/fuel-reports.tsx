@@ -11,6 +11,9 @@ const messages: Record<string, string> = {
   FORBIDDEN: 'Tu cuenta no tiene permiso para esta acción.',
   TECHNICIAN_NOT_ENABLED: 'Tu cuenta todavía no tiene una zona asignada. Pedile a Administración que la habilite.',
   TICKET_PHOTO_REQUIRED: 'Falta la foto del ticket.',
+  TICKET_READER_DISABLED: '',
+  TICKET_READER_FAILED: 'No pude leer el ticket: completá los datos a mano.',
+  TOO_MANY_REQUESTS: 'Leíste muchos tickets seguidos: completá los datos a mano.',
   FILE_TYPE_INVALID: 'La foto debe ser JPG, PNG o WebP.',
   FILE_TOO_LARGE: 'Las fotos son demasiado pesadas. Probá sacarlas de nuevo.',
   TOO_MANY_FILES: 'Podés sumar hasta 4 fotos además del ticket.',
@@ -97,9 +100,21 @@ function LoadForm({ userName, zones, subZones, ownZone, ownSubZone, onSaved }: {
   const [ticket, setTicket] = useState<Photo[]>([]);
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [fields, setFields] = useState<Record<string, string>>({}), [notice, setNotice] = useState('');
   const set = (key: keyof FormState) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => setForm(f => ({ ...f, [key]: e.target.value }));
+  const [reading, setReading] = useState('');
+  /** Reads the ticket photo to fill the form; the technician reviews it. A failure never blocks loading by hand. */
+  async function readTicket(blob: Blob) {
+    setReading('Leyendo el ticket…');
+    try {
+      const body = new FormData(); body.append('ticket', blob, 'ticket.jpg');
+      const { reading: r } = await call<{ reading: { station: string | null; loadedAt: string | null; liters: number | null; fuel: string | null; ticketNumber: string | null } }>('/api/cargas/leer-ticket', { method: 'POST', body });
+      setForm(f => ({ ...f, station: r.station ?? f.station, loadedAt: r.loadedAt ?? f.loadedAt, liters: r.liters !== null ? String(r.liters) : f.liters, fuel: r.fuel ?? f.fuel, ticketNumber: r.ticketNumber ?? f.ticketNumber }));
+      setReading(Object.values(r).some(v => v !== null) ? 'Completé los datos del ticket. Revisalos antes de enviar.' : messages.TICKET_READER_FAILED);
+    } catch (err) { setReading((err as ApiError).message); }
+  }
   const add = (setter: typeof setTicket, max: number) => async (files: File[]) => {
     const compressed = await Promise.all(files.map(async f => { const blob = await compressPhoto(f); return { blob, url: URL.createObjectURL(blob) }; }));
     setter(list => [...list, ...compressed].slice(0, max));
+    if (setter === setTicket && compressed[0]) void readTicket(compressed[0].blob);
   };
   const remove = (setter: typeof setTicket) => (i: number) => setter(list => { URL.revokeObjectURL(list[i].url); return list.filter((_, j) => j !== i); });
   // Generator loads: look up the site of the Sytex form as soon as the code is complete.
@@ -150,6 +165,7 @@ function LoadForm({ userName, zones, subZones, ownZone, ownSubZone, onSaved }: {
     <h2 style={{ marginTop: 20 }}>Foto del ticket</h2>
     <PhotoPicker label="Ticket" photos={ticket} max={1} onAdd={add(setTicket, 1)} onRemove={remove(setTicket)} />
     <p className={s.hint}>Que se lea bien la estación, la fecha, los litros y el número de ticket.</p>
+    {reading && <p className={s.hint} role="status"><b>{reading}</b></p>}
     <div className={s.grid} style={{ marginTop: 14 }}>
       {form.operation === 'GENERADOR' && <>
         <label>Formulario Sytex del sitio <small>Donde vas a cargar, por ejemplo FO-26-123456</small><input value={form.sytexForm} onChange={set('sytexForm')} required autoCapitalize="characters" placeholder="FO-26-" />{fieldError('sytexForm')}
