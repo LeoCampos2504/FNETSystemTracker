@@ -1,0 +1,276 @@
+'use client';
+import Link from 'next/link';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowLeft, Camera, CheckCircle2, Fuel, ImagePlus, LogOut, RefreshCw, Send, Truck, UserPlus, X, Zap, Package } from 'lucide-react';
+import { FUEL_PAYMENTS, FUEL_TYPES, fuelOperationLabels, fuelPaymentLabels, fuelStatusLabels, fuelTypeLabels, type FuelReportRow, type FuelStatus } from '@/lib/fuel-reports';
+import s from './fuel-reports.module.css';
+
+const messages: Record<string, string> = {
+  UNAUTHENTICATED: 'Tu sesión venció. Volvé a ingresar.',
+  FORBIDDEN: 'Tu cuenta no tiene permiso para esta acción.',
+  TECHNICIAN_NOT_ENABLED: 'Tu cuenta todavía no tiene una zona asignada. Pedile a Administración que la habilite.',
+  TICKET_PHOTO_REQUIRED: 'Falta la foto del ticket.',
+  FILE_TYPE_INVALID: 'La foto debe ser JPG, PNG o WebP.',
+  FILE_TOO_LARGE: 'Las fotos son demasiado pesadas. Probá sacarlas de nuevo.',
+  TOO_MANY_FILES: 'Podés sumar hasta 4 fotos además del ticket.',
+  DUPLICATE_TICKET: 'Ese número de ticket ya está cargado. Revisá en "Mis cargas".',
+  DUPLICATE_PHOTO: 'Esa foto ya se usó en otra carga.',
+  LOAD_DATE_INVALID: 'Revisá la fecha y hora de la carga (no puede ser futura ni de hace más de 60 días).',
+  REQUEST_KEY_REUSED: 'La carga anterior ya se guardó con otros datos. Recargá la página.',
+  STALE_VERSION: 'Otra persona cambió esta carga. Actualizá la lista.',
+  INPUT_INVALID: 'Revisá los campos marcados.',
+  FUEL_STORAGE_PENDING: 'El módulo todavía no tiene sus tablas habilitadas. No se guardó nada.',
+  EMAIL_IN_USE: 'Ya existe una cuenta con ese correo.',
+  INVALID_ORIGIN: 'La solicitud se bloqueó por seguridad. Recargá la página.',
+};
+type ApiError = Error & { fields?: { path: string; message: string }[] };
+async function call<T>(url: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(url, { cache: 'no-store', ...init });
+  let data: { code?: string; fields?: { path: string; message: string }[] } = {};
+  try { data = await response.json(); } catch { /* empty body */ }
+  if (!response.ok) {
+    if (response.status === 401) window.location.href = '/';
+    const error: ApiError = Object.assign(new Error(messages[data.code ?? ''] ?? 'No se pudo completar la operación. No se confirmó el guardado.'), { fields: data.fields });
+    throw error;
+  }
+  return data as T;
+}
+const postJson = <T,>(url: string, body: unknown) => call<T>(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+
+/** Phone photos weigh 3-6 MB: shrink to 1600 px JPEG (~300 KB) keeping the ticket readable. */
+async function compressPhoto(file: File): Promise<Blob> {
+  try {
+    const bitmap = await createImageBitmap(file);
+    const scale = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(bitmap.width * scale); canvas.height = Math.round(bitmap.height * scale);
+    canvas.getContext('2d')!.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.82));
+    return blob ?? file;
+  } catch { return file; }
+}
+function nowLocal() { const d = new Date(Date.now() - 3 * 3600 * 1000); return d.toISOString().slice(0, 16); }
+const fmtDate = (v: string) => `${v.slice(8, 10)}/${v.slice(5, 7)}/${v.slice(0, 4)} ${v.slice(11, 16)}`;
+const photoUrl = (id: string) => `/api/cargas/archivo?id=${id}`;
+
+type Photo = { blob: Blob; url: string };
+type FormState = { zone: string; loadedAt: string; station: string; fuel: string; liters: string; operation: 'GENERADOR' | 'VEHICULO' | 'BIDON'; siteCode: string; siteName: string; vehiclePlate: string; odometerKm: string; payment: string; ticketNumber: string; sytexForm: string; notes: string };
+const emptyForm = (zone: string): FormState => ({ zone, loadedAt: nowLocal(), station: '', fuel: 'DIESEL_500', liters: '', operation: 'GENERADOR', siteCode: '', siteName: '', vehiclePlate: '', odometerKm: '', payment: 'YPF_RUTA', ticketNumber: '', sytexForm: '', notes: '' });
+
+function PhotoPicker({ label, photos, max, onAdd, onRemove }: { label: string; photos: Photo[]; max: number; onAdd: (files: File[]) => void; onRemove: (i: number) => void }) {
+  const camera = useRef<HTMLInputElement>(null), gallery = useRef<HTMLInputElement>(null);
+  const pick = (e: React.ChangeEvent<HTMLInputElement>) => { onAdd([...(e.target.files ?? [])]); e.target.value = ''; };
+  return <div className={s.photoBox}>
+    {photos.map((p, i) => <span className={s.thumb} key={p.url}><img src={p.url} alt={`${label} ${i + 1}`} /><button type="button" onClick={() => onRemove(i)} aria-label="Quitar foto"><X size={12} /></button></span>)}
+    {photos.length < max && <>
+      <button type="button" onClick={() => camera.current?.click()}><Camera size={16} /> Sacar foto</button>
+      <button type="button" onClick={() => gallery.current?.click()}><ImagePlus size={16} /> Elegir de galería</button>
+      <input ref={camera} className={s.fileInput} type="file" accept="image/*" capture="environment" onChange={pick} tabIndex={-1} />
+      <input ref={gallery} className={s.fileInput} type="file" accept="image/jpeg,image/png,image/webp" multiple={max > 1} onChange={pick} tabIndex={-1} />
+    </>}
+  </div>;
+}
+
+function LoadForm({ zones, onSaved }: { zones: string[]; onSaved: () => void }) {
+  const [form, setForm] = useState<FormState>(() => emptyForm(zones[0] ?? ''));
+  const [requestId, setRequestId] = useState(() => crypto.randomUUID());
+  const [ticket, setTicket] = useState<Photo[]>([]), [extras, setExtras] = useState<Photo[]>([]);
+  const [busy, setBusy] = useState(false), [error, setError] = useState(''), [fields, setFields] = useState<Record<string, string>>({}), [notice, setNotice] = useState('');
+  const set = (key: keyof FormState) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => setForm(f => ({ ...f, [key]: e.target.value }));
+  const add = (setter: typeof setTicket, max: number) => async (files: File[]) => {
+    const compressed = await Promise.all(files.map(async f => { const blob = await compressPhoto(f); return { blob, url: URL.createObjectURL(blob) }; }));
+    setter(list => [...list, ...compressed].slice(0, max));
+  };
+  const remove = (setter: typeof setTicket) => (i: number) => setter(list => { URL.revokeObjectURL(list[i].url); return list.filter((_, j) => j !== i); });
+  const fieldError = (key: string) => fields[key] ? <small style={{ color: '#b0443d' }}>{fields[key]}</small> : null;
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault(); setError(''); setNotice(''); setFields({});
+    if (!ticket.length) { setError(messages.TICKET_PHOTO_REQUIRED); return; }
+    const data = {
+      requestId, zone: form.zone, loadedAt: form.loadedAt, station: form.station, fuel: form.fuel, liters: Number(form.liters.replace(',', '.')),
+      operation: form.operation, siteCode: form.siteCode || null, siteName: form.siteName || null, vehiclePlate: form.operation === 'VEHICULO' ? form.vehiclePlate || null : null,
+      odometerKm: form.operation === 'VEHICULO' && form.odometerKm ? Number(form.odometerKm.replace(/\D/g, '')) : null, payment: form.payment,
+      ticketNumber: form.ticketNumber || null, sytexForm: form.sytexForm || null, notes: form.notes,
+    };
+    const body = new FormData();
+    body.append('data', JSON.stringify(data));
+    body.append('ticket', ticket[0].blob, 'ticket.jpg');
+    extras.forEach((p, i) => body.append('extra', p.blob, `foto-${i + 1}.jpg`));
+    setBusy(true);
+    try {
+      await call('/api/cargas', { method: 'POST', body });
+      [...ticket, ...extras].forEach(p => URL.revokeObjectURL(p.url));
+      setTicket([]); setExtras([]); setForm(emptyForm(form.zone)); setRequestId(crypto.randomUUID());
+      setNotice('Carga enviada. Coordinación la va a revisar; podés seguirla en "Mis cargas".');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      onSaved();
+    } catch (err) {
+      const apiError = err as ApiError; setError(apiError.message);
+      setFields(Object.fromEntries((apiError.fields ?? []).map(f => [f.path, f.message])));
+    } finally { setBusy(false); }
+  }
+
+  const ops = [{ key: 'GENERADOR', icon: Zap }, { key: 'VEHICULO', icon: Truck }, { key: 'BIDON', icon: Package }] as const;
+  return <form className={s.panel} onSubmit={submit}>
+    {notice && <div className={s.notice} role="status"><CheckCircle2 size={14} /> {notice}</div>}
+    {error && <div className={s.error} role="alert">{error}</div>}
+    <h2>¿Para qué fue la carga?</h2>
+    <div className={s.choice}>{ops.map(({ key, icon: Icon }) => <button type="button" key={key} aria-pressed={form.operation === key} onClick={() => setForm(f => ({ ...f, operation: key }))}><Icon size={20} />{fuelOperationLabels[key]}</button>)}</div>
+    <h2 style={{ marginTop: 20 }}>Foto del ticket</h2>
+    <PhotoPicker label="Ticket" photos={ticket} max={1} onAdd={add(setTicket, 1)} onRemove={remove(setTicket)} />
+    <p className={s.hint}>Que se lea bien la estación, la fecha, los litros y el número de ticket.</p>
+    <div className={s.grid} style={{ marginTop: 14 }}>
+      {form.operation === 'GENERADOR' && <>
+        <label>Sitio <small>Código, por ejemplo ST078</small><input value={form.siteCode} onChange={set('siteCode')} required autoCapitalize="characters" />{fieldError('siteCode')}</label>
+        <label>Nombre del sitio <small>Opcional</small><input value={form.siteName} onChange={set('siteName')} /></label>
+      </>}
+      {form.operation === 'VEHICULO' && <>
+        <label>Patente de la unidad <small>AB123CD o ABC123</small><input value={form.vehiclePlate} onChange={set('vehiclePlate')} required autoCapitalize="characters" maxLength={10} />{fieldError('vehiclePlate')}</label>
+        <label>Kilometraje de la unidad <small>Lo que marca el tablero al cargar</small><input value={form.odometerKm} onChange={set('odometerKm')} required inputMode="numeric" pattern="[0-9. ]*" />{fieldError('odometerKm')}</label>
+      </>}
+      {form.operation === 'BIDON' && <label className={s.full}>Sitio de destino <small>Opcional, si ya sabés a qué sitio va</small><input value={form.siteCode} onChange={set('siteCode')} autoCapitalize="characters" /></label>}
+      <label>Fecha y hora de la carga<input type="datetime-local" value={form.loadedAt} onChange={set('loadedAt')} required />{fieldError('loadedAt')}</label>
+      <label>Litros<input value={form.liters} onChange={set('liters')} required inputMode="decimal" placeholder="100" />{fieldError('liters')}</label>
+      <label>Combustible<select value={form.fuel} onChange={set('fuel')}>{FUEL_TYPES.map(f => <option key={f} value={f}>{fuelTypeLabels[f]}</option>)}</select></label>
+      <label>Medio de pago<select value={form.payment} onChange={set('payment')}>{FUEL_PAYMENTS.map(p => <option key={p} value={p}>{fuelPaymentLabels[p]}</option>)}</select></label>
+      <label className={s.full}>Estación de servicio<input value={form.station} onChange={set('station')} required placeholder="YPF Machaca Güemes" />{fieldError('station')}</label>
+      <label>N° de ticket <small>Evita cargas repetidas</small><input value={form.ticketNumber} onChange={set('ticketNumber')} />{fieldError('ticketNumber')}</label>
+      <label>Zona<input value={form.zone} onChange={set('zone')} required list="fuel-zones" />{fieldError('zone')}</label>
+      <datalist id="fuel-zones">{zones.map(z => <option key={z} value={z} />)}</datalist>
+      <label>Formulario Sytex <small>Opcional, FO-26-123456</small><input value={form.sytexForm} onChange={set('sytexForm')} autoCapitalize="characters" />{fieldError('sytexForm')}</label>
+      <label className={s.full}>Observaciones <small>Opcional</small><textarea rows={2} value={form.notes} onChange={set('notes')} maxLength={1000} /></label>
+      <div className={s.full}><span className={s.hint}>Fotos adicionales (opcional): tablero, tanque, nivel antes y después.</span>
+        <PhotoPicker label="Foto adicional" photos={extras} max={4} onAdd={add(setExtras, 4)} onRemove={remove(setExtras)} /></div>
+    </div>
+    <div className={s.submitRow}><button className={s.primary} disabled={busy}><Send size={16} /> {busy ? 'Enviando…' : 'Enviar carga'}</button></div>
+  </form>;
+}
+
+function LoadCard({ row, reviewer, mine, onChange }: { row: FuelReportRow; reviewer: boolean; mine: boolean; onChange: () => void }) {
+  const [busy, setBusy] = useState(false), [error, setError] = useState(''), [observing, setObserving] = useState(false), [comment, setComment] = useState('');
+  const ticket = row.files.find(f => f.kind === 'TICKET'), extras = row.files.filter(f => f.kind === 'EXTRA');
+  async function review(status: FuelStatus, text = '') {
+    if (status === 'ANULADA' && !window.confirm(mine && !reviewer ? '¿Anular esta carga? Después podés cargarla de nuevo bien.' : '¿Anular esta carga?')) return;
+    setBusy(true); setError('');
+    try { await postJson('/api/cargas/revision', { id: row.id, version: row.version, status, comment: text }); setObserving(false); setComment(''); onChange(); }
+    catch (err) { setError((err as Error).message); } finally { setBusy(false); }
+  }
+  const target = row.operation === 'VEHICULO' ? `${row.vehiclePlate} · ${row.odometerKm?.toLocaleString('es-AR')} km` : row.operation === 'GENERADOR' ? `${row.siteCode}${row.siteName ? ` · ${row.siteName}` : ''}` : `Bidón${row.siteCode ? ` · ${row.siteCode}` : ''}`;
+  return <article className={s.card}>
+    {ticket ? <a href={photoUrl(ticket.id)} target="_blank" rel="noreferrer"><img src={photoUrl(ticket.id)} alt="Ticket" loading="lazy" /></a> : <span />}
+    <div>
+      <div className={s.cardHead}><div><strong>{row.liters.toLocaleString('es-AR')} L · {fuelOperationLabels[row.operation]}</strong><div className={s.hint}>{target}</div></div><span className={s.badge} data-status={row.status}>{fuelStatusLabels[row.status]}</span></div>
+      <div className={s.facts}>
+        <span><b>{fmtDate(row.loadedAt)}</b></span><span>{row.station}</span><span>{fuelTypeLabels[row.fuel]}</span><span>{fuelPaymentLabels[row.payment]}</span>
+        {row.ticketNumber && <span>Ticket <b>{row.ticketNumber}</b></span>}{row.sytexForm && <span><b>{row.sytexForm}</b></span>}<span>Zona <b>{row.zone}</b></span>
+        {!mine && <span>Técnico <b>{row.reporter}</b></span>}
+      </div>
+      {row.kmWarning && <span className={s.badge} data-tone="alert">Kilometraje menor o igual a la carga anterior ({row.previousKm?.toLocaleString('es-AR')} km)</span>}
+      {row.notes && <p className={s.hint}>{row.notes}</p>}
+      {row.reviewComment && <div className={s.comment}>{row.reviewedBy ? `${row.reviewedBy}: ` : ''}{row.reviewComment}</div>}
+      {extras.length > 0 && <div className={s.extraPhotos}>{extras.map(f => <a key={f.id} href={photoUrl(f.id)} target="_blank" rel="noreferrer"><img src={photoUrl(f.id)} alt="Foto adicional" loading="lazy" /></a>)}</div>}
+      {error && <div className={s.error}>{error}</div>}
+      {observing && <label style={{ marginTop: 8 }}>¿Qué tiene que corregir el técnico?<textarea rows={2} value={comment} onChange={e => setComment(e.target.value)} maxLength={1000} autoFocus /></label>}
+      <div className={s.actions}>
+        {reviewer && row.status !== 'OK' && row.status !== 'ANULADA' && <button className={s.ok} disabled={busy} onClick={() => review('OK')}><CheckCircle2 size={14} /> OK</button>}
+        {reviewer && row.status !== 'ANULADA' && (observing
+          ? <><button className={s.warn} disabled={busy || !comment.trim()} onClick={() => review('OBSERVADA', comment.trim())}>Enviar observación</button><button disabled={busy} onClick={() => setObserving(false)}>Cancelar</button></>
+          : <button className={s.warn} disabled={busy} onClick={() => setObserving(true)}>Observar</button>)}
+        {reviewer && row.status === 'OK' && <button disabled={busy} onClick={() => review('PENDIENTE')}>Volver a pendiente</button>}
+        {row.status !== 'ANULADA' && row.status !== 'OK' && (reviewer || mine) && <button className={s.danger} disabled={busy} onClick={() => review('ANULADA')}>Anular</button>}
+        {reviewer && row.status === 'ANULADA' && <button disabled={busy} onClick={() => review('PENDIENTE')}>Restaurar</button>}
+      </div>
+    </div>
+  </article>;
+}
+
+type TechRow = { id: string; name: string; email: string; active: boolean; zone: string };
+function TechnicianAccounts({ zones }: { zones: string[] }) {
+  const [rows, setRows] = useState<TechRow[]>([]), [error, setError] = useState(''), [notice, setNotice] = useState(''), [busy, setBusy] = useState(false);
+  const load = useCallback(() => call<{ technicians: TechRow[] }>('/api/cargas/tecnicos').then(r => setRows(r.technicians)).catch(e => setError(e.message)), []);
+  useEffect(() => { void load(); }, [load]);
+  async function create(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault(); const form = e.currentTarget, f = new FormData(form); setBusy(true); setError(''); setNotice('');
+    try { await postJson('/api/cargas/tecnicos', { action: 'create', name: f.get('name'), email: f.get('email'), zone: f.get('zone'), password: f.get('password') }); form.reset(); setNotice('Cuenta creada. Pasale al técnico el correo y la contraseña por un canal privado.'); void load(); }
+    catch (err) { setError((err as Error).message); } finally { setBusy(false); }
+  }
+  async function update(row: TechRow, patch: Partial<TechRow>) {
+    setBusy(true); setError('');
+    try { await postJson('/api/cargas/tecnicos', { action: 'update', userId: row.id, zone: patch.zone ?? row.zone, active: patch.active ?? row.active }); void load(); }
+    catch (err) { setError((err as Error).message); } finally { setBusy(false); }
+  }
+  return <>
+    <form className={s.panel} onSubmit={create}>
+      <h2>Nueva cuenta de técnico</h2>
+      {notice && <div className={s.notice}>{notice}</div>}{error && <div className={s.error}>{error}</div>}
+      <div className={s.grid}>
+        <label>Nombre y apellido<input name="name" required maxLength={200} /></label>
+        <label>Correo<input name="email" type="email" required maxLength={320} /></label>
+        <label>Zona<input name="zone" required list="fuel-zones-admin" maxLength={80} /></label>
+        <label>Contraseña inicial <small>Mínimo 12 caracteres</small><input name="password" type="text" required minLength={12} maxLength={72} autoComplete="new-password" /></label>
+        <datalist id="fuel-zones-admin">{zones.map(z => <option key={z} value={z} />)}</datalist>
+      </div>
+      <div className={s.submitRow}><button className={s.primary} disabled={busy}><UserPlus size={16} /> Crear cuenta</button></div>
+      <p className={s.hint}>El técnico entra desde la misma dirección de la app y va directo a esta pantalla. Su sesión dura 14 días y no ve el resto de la app.</p>
+    </form>
+    <section className={s.panel}>
+      <h2>Técnicos habilitados</h2>
+      {!rows.length ? <p className={s.empty}>Todavía no hay cuentas de técnicos.</p> : <div style={{ overflowX: 'auto' }}><table className={s.table}><thead><tr><th>Técnico</th><th>Correo</th><th>Zona</th><th>Estado</th><th /></tr></thead><tbody>
+        {rows.map(r => <tr key={r.id}><td>{r.name}</td><td>{r.email}</td><td>{r.zone}</td><td>{r.active ? 'Activo' : 'Deshabilitado'}</td>
+          <td><button disabled={busy} onClick={() => { const zone = window.prompt('Zona del técnico', r.zone)?.trim(); if (zone) void update(r, { zone }); }}>Cambiar zona</button> <button disabled={busy} className={r.active ? s.danger : undefined} onClick={() => update(r, { active: !r.active })}>{r.active ? 'Deshabilitar' : 'Habilitar'}</button></td></tr>)}
+      </tbody></table></div>}
+    </section>
+  </>;
+}
+
+type ListResponse = { rows: FuelReportRow[]; canReview: boolean; zones: string[] };
+export function FuelReports({ userName, role }: { userName: string; role: string }) {
+  const technician = role === 'TECHNICIAN';
+  const [tab, setTab] = useState<'cargar' | 'mias' | 'bandeja' | 'tecnicos'>(technician ? 'cargar' : 'bandeja');
+  const [data, setData] = useState<ListResponse>({ rows: [], canReview: false, zones: [] });
+  const [filters, setFilters] = useState({ estado: 'PENDIENTE', zona: '', mes: '' });
+  const [revision, setRevision] = useState(0), [loaded, setLoaded] = useState(''), [error, setError] = useState('');
+  const query = technician ? '' : `?${new URLSearchParams(Object.entries(filters).filter(([, v]) => v)).toString()}`;
+  const requestKey = `${query}#${revision}`, loading = loaded !== requestKey;
+  const load = useCallback(() => setRevision(v => v + 1), []);
+  useEffect(() => {
+    let active = true;
+    call<ListResponse>(`/api/cargas${query}`).then(r => { if (active) { setData(r); setError(''); } }).catch(err => { if (active) setError((err as Error).message); }).finally(() => { if (active) setLoaded(requestKey); });
+    return () => { active = false; };
+  }, [query, requestKey]);
+  const counts = useMemo(() => ({ total: data.rows.length, liters: data.rows.reduce((n, r) => n + (r.status === 'ANULADA' ? 0 : r.liters), 0), observed: data.rows.filter(r => r.status === 'OBSERVADA').length, km: data.rows.filter(r => r.kmWarning).length }), [data.rows]);
+  const observedMine = technician ? data.rows.filter(r => r.status === 'OBSERVADA').length : 0;
+  async function logout() { await fetch('/api/auth/logout', { method: 'POST' }).catch(() => undefined); window.location.href = '/'; }
+
+  return <main className={s.page}>
+    <div className={s.top}>
+      {technician ? <span className={s.hint}>Hola, {userName}</span> : <Link className={s.backLink} href="/"><ArrowLeft size={15} /> Volver al tracker</Link>}
+      <button onClick={logout}><LogOut size={15} /> Salir</button>
+    </div>
+    <header className={s.heading}><span className={s.heroIcon}><Fuel size={24} /></span><div><p className={s.eyebrow}>Control de combustible</p><h1>Cargas de combustible</h1><p>{technician ? 'Registrá cada carga con la foto del ticket. Coordinación la revisa desde acá.' : 'Cargas informadas por los técnicos: revisá la foto y marcá OK u Observar.'}</p></div></header>
+    <nav className={s.tabs}>
+      {technician && <button aria-pressed={tab === 'cargar'} onClick={() => setTab('cargar')}>Registrar carga</button>}
+      {technician && <button aria-pressed={tab === 'mias'} onClick={() => setTab('mias')}>Mis cargas{observedMine ? ` · ${observedMine} observada${observedMine > 1 ? 's' : ''}` : ''}</button>}
+      {!technician && <button aria-pressed={tab === 'bandeja'} onClick={() => setTab('bandeja')}>Bandeja de revisión</button>}
+      {role === 'ADMIN' && <button aria-pressed={tab === 'tecnicos'} onClick={() => setTab('tecnicos')}>Cuentas de técnicos</button>}
+    </nav>
+    {error && <div className={s.error}>{error}</div>}
+    {tab === 'cargar' && <LoadForm key={data.zones[0] ?? ''} zones={data.zones} onSaved={load} />}
+    {tab === 'mias' && <section className={s.cards}>{loading ? <p className={s.empty}>Cargando…</p> : data.rows.length ? data.rows.map(r => <LoadCard key={r.id} row={r} reviewer={false} mine onChange={load} />) : <p className={s.empty}>Todavía no registraste cargas.</p>}</section>}
+    {tab === 'bandeja' && <>
+      <section className={s.panel}><div className={s.filters}>
+        <label>Estado<select value={filters.estado} onChange={e => setFilters(f => ({ ...f, estado: e.target.value }))}><option value="PENDIENTE">Pendientes</option><option value="OBSERVADA">Observadas</option><option value="OK">Revisadas OK</option><option value="ANULADA">Anuladas</option><option value="TODAS">Todas</option></select></label>
+        <label>Zona<select value={filters.zona} onChange={e => setFilters(f => ({ ...f, zona: e.target.value }))}><option value="">Todas</option>{data.zones.map(z => <option key={z} value={z}>{z}</option>)}</select></label>
+        <label>Mes<input type="month" value={filters.mes} onChange={e => setFilters(f => ({ ...f, mes: e.target.value }))} /></label>
+        <button onClick={load} disabled={loading}><RefreshCw size={15} /> Actualizar</button>
+      </div></section>
+      <div className={s.summary}>
+        <div><span>Cargas</span><strong>{counts.total}</strong></div><div><span>Litros (sin anuladas)</span><strong>{counts.liters.toLocaleString('es-AR', { maximumFractionDigits: 2 })}</strong></div>
+        <div><span>Observadas</span><strong>{counts.observed}</strong></div><div><span>Km para revisar</span><strong>{counts.km}</strong></div>
+      </div>
+      <section className={s.cards}>{loading ? <p className={s.empty}>Cargando…</p> : data.rows.length ? data.rows.map(r => <LoadCard key={r.id} row={r} reviewer={data.canReview} mine={false} onChange={load} />) : <p className={s.empty}>No hay cargas con estos filtros.</p>}</section>
+    </>}
+    {tab === 'tecnicos' && role === 'ADMIN' && <TechnicianAccounts zones={data.zones} />}
+  </main>;
+}

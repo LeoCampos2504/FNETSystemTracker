@@ -107,6 +107,8 @@ function RealLoginScreen({ onLogin, notice = "" }: { onLogin: (user: User) => vo
         setError(payload.code === "INVALID_CREDENTIALS" ? "Correo o contraseña incorrectos." : payload.code === "ROLE_SCOPE_NOT_READY" ? "El acceso para este rol todavía no está habilitado." : payload.code === "TOO_MANY_ATTEMPTS" ? "Hubo muchos intentos. Esperá unos minutos y volvé a probar." : "No fue posible iniciar sesión.");
         return;
       }
+      // Technicians only use the fuel load screen.
+      if (payload.user.role === UserRole.TECHNICIAN) { window.location.href = "/cargas"; return; }
       onLogin(payload.user);
     } catch {
       setError("No fue posible conectar con el servidor.");
@@ -132,6 +134,7 @@ function LiveSidebar({ activeView, setActiveView, role, onLogout, collapsed, set
     <nav className="main-nav">
       {roleNavigation.map(({ key, label, icon: Icon }) => <button key={key} className={`nav-item ${activeView === key ? "active" : ""}`} onClick={() => setActiveView(key)} title={label}><Icon size={18} strokeWidth={activeView === key ? 2.4 : 1.8} /><span>{label}</span></button>)}
       <Link className="nav-item" href="/auditorias" title="Control de auditorías"><ShieldCheck size={18} /><span>Control de auditorías</span></Link>
+      <Link className="nav-item" href="/cargas" title="Cargas de combustible de los técnicos"><Fuel size={18} /><span>Cargas de combustible</span></Link>
       {role === UserRole.ADMIN && <><button className={`nav-item ${activeView === "accounts" ? "active" : ""}`} onClick={() => setActiveView("accounts")} title="Cuentas de coordinadores"><Users size={18} strokeWidth={activeView === "accounts" ? 2.4 : 1.8} /><span>Cuentas</span></button><Link className="nav-item" href="/compras" title="Compras Mendel"><Receipt size={18} /><span>Compras Mendel</span></Link></>}
       <Link className="nav-item" href="/compras/bandeja" title="Mendel por zonas"><Receipt size={18} /><span>Mendel por zonas</span></Link>
     </nav>
@@ -217,6 +220,7 @@ export default function Home() {
   useEffect(() => {
     if (useMockData) return;
     void fetch("/api/auth/me", { cache: "no-store" }).then(async (response) => {
+      if (response.status === 403 && (await response.clone().json().catch(() => ({}))).code === "TECHNICIAN_SESSION") { window.location.replace("/cargas"); return new Promise<never>(() => undefined); }
       if (!response.ok) throw new Error("unauthenticated");
       return response.json() as Promise<{ user: User }>;
     }).then(({ user }) => { setRole(user.role); setLoggedIn(true); }).catch(() => setLoggedIn(false)).finally(() => setAuthLoading(false));

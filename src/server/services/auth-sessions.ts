@@ -1,16 +1,16 @@
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 import type { User } from "@/contracts";
-import { createSessionToken, hashSessionToken, isSessionTokenFormat, SESSION_COOKIE, SESSION_SECONDS, databaseUserToContract } from "@/server/auth";
+import { createSessionToken, hashSessionToken, isSessionTokenFormat, SESSION_COOKIE, SESSION_SECONDS, TECH_SESSION_COOKIE, databaseUserToContract } from "@/server/auth";
 import { canAccessGlobalData } from "@/server/access";
 import { getPrismaClient } from "@/server/prisma";
 
-export async function createLoginSession(userId: string): Promise<{ token: string; expiresAt: Date }> {
+export async function createLoginSession(userId: string, seconds = SESSION_SECONDS): Promise<{ token: string; expiresAt: Date }> {
   const prisma = getPrismaClient();
   const now = new Date();
   await prisma.app_sessions.deleteMany({ where: { expiresAt: { lte: now } } });
   const token = createSessionToken();
-  const expiresAt = new Date(now.getTime() + SESSION_SECONDS * 1000);
+  const expiresAt = new Date(now.getTime() + seconds * 1000);
   await prisma.app_sessions.create({
     data: { userId, tokenHash: hashSessionToken(token), expiresAt },
   });
@@ -27,9 +27,20 @@ export async function getSessionUser(token: string): Promise<User | null> {
   return databaseUserToContract(session.user);
 }
 
+/** Session of the main app. Technician sessions never count here: they only reach the fuel load screens. */
 export async function getCurrentSessionUser(): Promise<User | null> {
   const token = (await cookies()).get(SESSION_COOKIE)?.value;
-  return token ? getSessionUser(token) : null;
+  const user = token ? await getSessionUser(token) : null;
+  return user && user.role !== "TECHNICIAN" ? user : null;
+}
+
+/** Fuel load screens: main-app users, or technicians through their own cookie. */
+export async function getFuelSessionUser(): Promise<User | null> {
+  const main = await getCurrentSessionUser();
+  if (main) return main;
+  const token = (await cookies()).get(TECH_SESSION_COOKIE)?.value;
+  const user = token ? await getSessionUser(token) : null;
+  return user && user.role === "TECHNICIAN" ? user : null;
 }
 
 export async function revokeSession(token: string): Promise<void> {

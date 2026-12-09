@@ -3,6 +3,9 @@ import { UserRole, type User } from "@/contracts";
 
 export const SESSION_COOKIE = "fnet_session";
 export const SESSION_SECONDS = 60 * 30;
+/** Technicians get their own cookie, accepted only by the fuel load screens (/cargas, /api/cargas). */
+export const TECH_SESSION_COOKIE = "fnet_tech_session";
+export const TECH_SESSION_SECONDS = 60 * 60 * 24 * 14;
 
 export function createSessionToken(): string {
   return randomBytes(32).toString("base64url");

@@ -28,9 +28,11 @@ const ownedMigrations = [
   "20261115_add_mendel_csv_archive",
   "20261116_add_mendel_purchase_comments",
   guardSubzoneMigration,
+  "20261209_add_fuel_reports",
 ];
 const ownedTables = new Set([
   "fnet_audit_people", "fnet_audit_records", "fnet_audit_files",
+  "fnet_fuel_technicians", "fnet_fuel_reports", "fnet_fuel_report_files", "fnet_fuel_report_events",
   "ops_guard_crews", "ops_guard_crew_changes",
   "fnet_mendel_zone_expenses", "fnet_mendel_zone_access", "fnet_mendel_zone_decisions",
   "task_assignments", "task_assignment_history", "app_users", "app_sessions",

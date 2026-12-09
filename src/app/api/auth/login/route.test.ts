@@ -39,13 +39,23 @@ describe("login through Railway public HTTPS ingress", () => {
     expect(response.status).toBe(200);
     expect((await response.json()).user.role).toBe("COORDINATOR");
   });
+  it("gives technicians only the fuel load cookie, never the tracker session cookie", async () => {
+    mocks.findUser.mockResolvedValue({ ...admin, role: "TECHNICIAN" });
+    const response = await POST(request());
+    expect(response.status).toBe(200);
+    expect(mocks.session).toHaveBeenCalledWith(admin.id, 60 * 60 * 24 * 14);
+    const cookie = response.headers.get("set-cookie") ?? "";
+    expect(cookie).toMatch(/^fnet_tech_session=/);
+    expect(cookie).not.toMatch(/(^|[;,]s*)fnet_session=/);
+    expect(cookie).toMatch(/HttpOnly/i);
+  });
   it("authenticates the Admin despite the internal HTTP request URL", async () => {
     const response = await POST(request());
     expect(response.status).toBe(200);
     expect((await response.json()).user.id).toBe(admin.id);
     expect(mocks.consume).toHaveBeenCalledTimes(2);
     expect(mocks.compare).toHaveBeenCalledWith("test-password-only", "test-hash");
-    expect(mocks.session).toHaveBeenCalledWith(admin.id);
+    expect(mocks.session).toHaveBeenCalledWith(admin.id, 1800);
     expect(response.headers.get("set-cookie")).toMatch(/HttpOnly/i);
     expect(response.headers.get("set-cookie")).toMatch(/Secure/i);
     expect(response.headers.get("set-cookie")).toMatch(/SameSite=strict/i);

@@ -1,0 +1,95 @@
+import { z } from 'zod';
+
+/** Fuel loads reported by technicians from the field (replaces the WhatsApp photo group). */
+export const FUEL_TYPES = ['DIESEL_500', 'INFINIA_DIESEL', 'NAFTA_SUPER', 'NAFTA_INFINIA', 'OTRO'] as const;
+export const FUEL_OPERATIONS = ['GENERADOR', 'VEHICULO', 'BIDON'] as const;
+export const FUEL_PAYMENTS = ['YPF_RUTA', 'EFECTIVO', 'TARJETA', 'OTRO'] as const;
+export const FUEL_STATUSES = ['PENDIENTE', 'OK', 'OBSERVADA', 'ANULADA'] as const;
+export type FuelStatus = typeof FUEL_STATUSES[number];
+
+export const fuelTypeLabels: Record<typeof FUEL_TYPES[number], string> = { DIESEL_500: 'Diésel 500', INFINIA_DIESEL: 'Infinia Diésel', NAFTA_SUPER: 'Nafta Súper', NAFTA_INFINIA: 'Nafta Infinia', OTRO: 'Otro' };
+export const fuelOperationLabels: Record<typeof FUEL_OPERATIONS[number], string> = { GENERADOR: 'Generador', VEHICULO: 'Vehículo (camioneta)', BIDON: 'Bidón / reserva' };
+export const fuelPaymentLabels: Record<typeof FUEL_PAYMENTS[number], string> = { YPF_RUTA: 'YPF Ruta', EFECTIVO: 'Efectivo', TARJETA: 'Tarjeta', OTRO: 'Otro' };
+export const fuelStatusLabels: Record<FuelStatus, string> = { PENDIENTE: 'Pendiente de revisión', OK: 'Revisada OK', OBSERVADA: 'Observada', ANULADA: 'Anulada' };
+
+const clean = (max: number) => z.string().trim().max(max).refine(v => !/[\u0000-\u001f]/.test(v), 'Texto inválido');
+const optional = (max: number) => clean(max).transform(v => v || null).nullable().optional().transform(v => v ?? null);
+
+/** Argentine plates: AB123CD (Mercosur) or ABC123 (previous format). */
+export function normalizePlate(value: string) { return value.toUpperCase().replace(/[^A-Z0-9]/g, ''); }
+export const isValidPlate = (plate: string) => /^(?:[A-Z]{2}\d{3}[A-Z]{2}|[A-Z]{3}\d{3})$/.test(plate);
+/** Ticket numbers are compared without separators, leading zeros or all-zero blocks ("0000-00000427" = "0427"). */
+export function ticketKey(value: string | null) {
+  if (!value) return null;
+  const parts = value.toUpperCase().split(/[^A-Z0-9]+/).filter(Boolean).map(p => /^\d+$/.test(p) ? p.replace(/^0+(?=\d)/, '') : p).filter(p => p !== '0');
+  return parts.length ? parts.join('-').slice(0, 40) : null;
+}
+/** Site codes are compared without leading zeros: ST00078 = ST078. */
+export function normalizeSiteCode(value: string) {
+  const v = value.toUpperCase().replace(/\s+/g, '');
+  const m = /^([A-Z]+)0*(\d+)$/.exec(v);
+  return m ? `${m[1]}${m[2].padStart(3, '0')}` : v;
+}
+
+export const fuelReportInputSchema = z.object({
+  requestId: z.string().uuid(),
+  zone: clean(80).min(1),
+  loadedAt: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/, 'Fecha y hora inválidas'),
+  station: clean(160).min(1),
+  fuel: z.enum(FUEL_TYPES),
+  liters: z.number().positive().max(5000).transform(v => Math.round(v * 100) / 100),
+  operation: z.enum(FUEL_OPERATIONS),
+  siteCode: optional(40),
+  siteName: optional(160),
+  vehiclePlate: optional(10).transform(v => v ? normalizePlate(v) : null),
+  odometerKm: z.number().int().min(0).max(3_000_000).nullable().optional().transform(v => v ?? null),
+  payment: z.enum(FUEL_PAYMENTS),
+  ticketNumber: optional(40),
+  sytexForm: optional(16).transform(v => v ? v.toUpperCase() : null),
+  notes: clean(1000).default(''),
+}).strict().superRefine((v, ctx) => {
+  if (v.operation === 'GENERADOR' && !v.siteCode) ctx.addIssue({ code: 'custom', path: ['siteCode'], message: 'Indicá el sitio del generador' });
+  if (v.operation === 'VEHICULO') {
+    if (!v.vehiclePlate || !isValidPlate(v.vehiclePlate)) ctx.addIssue({ code: 'custom', path: ['vehiclePlate'], message: 'Indicá la patente (AB123CD o ABC123)' });
+    if (v.odometerKm === null) ctx.addIssue({ code: 'custom', path: ['odometerKm'], message: 'Indicá el kilometraje de la unidad' });
+  }
+  if (v.sytexForm && !/^FO-\d{2}-\d{5,6}$/.test(v.sytexForm)) ctx.addIssue({ code: 'custom', path: ['sytexForm'], message: 'Formato FO-26-123456' });
+});
+export type FuelReportInput = z.infer<typeof fuelReportInputSchema>;
+
+export const fuelReviewSchema = z.object({
+  id: z.string().uuid(),
+  version: z.number().int().positive(),
+  status: z.enum(['OK', 'OBSERVADA', 'ANULADA', 'PENDIENTE']),
+  comment: clean(1000).default(''),
+}).strict().superRefine((v, ctx) => {
+  if (v.status === 'OBSERVADA' && !v.comment) ctx.addIssue({ code: 'custom', path: ['comment'], message: 'Contale al técnico qué hay que corregir' });
+});
+
+export const fuelTechnicianSchema = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('create'), email: z.string().trim().email().max(320).transform(s => s.toLowerCase()), name: clean(200).min(1), zone: clean(80).min(1), password: z.string().min(12).max(72).refine(s => new TextEncoder().encode(s).length <= 72) }).strict(),
+  z.object({ action: z.literal('update'), userId: z.string().uuid(), zone: clean(80).min(1), active: z.boolean() }).strict(),
+]);
+
+export type FuelReportFile = { id: string; kind: 'TICKET' | 'EXTRA'; fileName: string };
+export type FuelReportRow = {
+  id: string; version: number; status: FuelStatus; zone: string; loadedAt: string; station: string;
+  fuel: typeof FUEL_TYPES[number]; liters: number; operation: typeof FUEL_OPERATIONS[number];
+  siteCode: string | null; siteName: string | null; vehiclePlate: string | null; odometerKm: number | null;
+  payment: typeof FUEL_PAYMENTS[number]; ticketNumber: string | null; sytexForm: string | null; notes: string;
+  reviewComment: string; reviewedBy: string | null; reviewedAt: string | null;
+  reporter: string; reporterId: string; createdAt: string; files: FuelReportFile[];
+  /** Odometer lower than (or equal to) the previous load of the same plate. */
+  previousKm: number | null; kmWarning: boolean;
+};
+
+const MONTHS = ['ENERO', 'FEBRERO', 'MARZO', 'ABRIL', 'MAYO', 'JUNIO', 'JULIO', 'AGOSTO', 'SEPTIEMBRE', 'OCTUBRE', 'NOVIEMBRE', 'DICIEMBRE'];
+/** Folder of the month inside FNET-CONTROL-INSUMOS ("FACTURAS NOVIEMBRE"). */
+export function monthFolder(loadedAt: string) { return `FACTURAS ${MONTHS[Number(loadedAt.slice(5, 7)) - 1]}`; }
+const safe = (v: string) => v.normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/[^A-Za-z0-9-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
+/** Self-describing file name: 2026-12-06_GENERADOR_ST078_Ticket-427_100L_1.jpg */
+export function fuelPhotoName(r: Pick<FuelReportRow, 'loadedAt' | 'operation' | 'siteCode' | 'vehiclePlate' | 'ticketNumber' | 'liters'>, position: number, ext: string) {
+  const target = r.operation === 'VEHICULO' ? r.vehiclePlate : r.operation === 'GENERADOR' ? r.siteCode : 'BIDON';
+  const parts = [r.loadedAt.slice(0, 10), r.operation, safe(target ?? ''), r.ticketNumber ? `Ticket-${safe(r.ticketNumber)}` : 'SinTicket', `${String(r.liters).replace('.', ',')}L`];
+  return `${parts.filter(Boolean).join('_')}${position ? `_${position + 1}` : ''}${ext}`;
+}

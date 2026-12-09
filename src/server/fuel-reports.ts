@@ -1,0 +1,217 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { z } from 'zod';
+import type { User } from '@/contracts';
+import { fuelPhotoName, fuelReportInputSchema, fuelReviewSchema, monthFolder, ticketKey, normalizeSiteCode, type FuelReportInput, type FuelReportRow, type FuelStatus } from '@/lib/fuel-reports';
+
+export class FuelReportError extends Error { constructor(public code: string, public status = 409) { super(code); } }
+export type FuelDb = { query<T>(sql: string, values?: unknown[]): Promise<T[]> };
+export type FuelUpload = { bytes: Uint8Array; name: string };
+
+export const FUEL_PHOTO_LIMIT = 8 * 1024 * 1024;
+export const FUEL_MAX_EXTRA = 4;
+/** Loads are typed in Argentina's local time (UTC-3, no daylight saving). */
+const AR_OFFSET = '-03:00';
+
+const uuid = z.string().uuid();
+const sha = (v: unknown) => createHash('sha256').update(typeof v === 'string' || v instanceof Uint8Array ? v : JSON.stringify(v)).digest('hex');
+
+function assertActive(user: User) { if (!user.active) throw new FuelReportError('FORBIDDEN', 403); }
+/** Admins and coordinators review every zone; CTIC consult accounts and managers only read. */
+export async function canReview(db: FuelDb, user: User) {
+  if (!user.active || !['ADMIN', 'COORDINATOR'].includes(user.role)) return false;
+  const ctic = await db.query('SELECT 1 FROM ops_ctic_users WHERE user_id=$1::uuid', [user.id]);
+  return !ctic.length;
+}
+async function assertReporter(db: FuelDb, user: User) {
+  assertActive(user);
+  if (user.role === 'TECHNICIAN') {
+    const [tech] = await db.query<{ zone: string }>('SELECT zone FROM fnet_fuel_technicians WHERE user_id=$1::uuid', [user.id]);
+    if (!tech) throw new FuelReportError('TECHNICIAN_NOT_ENABLED', 403);
+    return;
+  }
+  if (!(await canReview(db, user))) throw new FuelReportError('FORBIDDEN', 403);
+}
+
+export function inspectFuelPhoto(bytes: Uint8Array) {
+  if (!bytes.length || bytes.length > FUEL_PHOTO_LIMIT) throw new FuelReportError('FILE_TOO_LARGE', 413);
+  const p = bytes;
+  if (p[0] === 0xff && p[1] === 0xd8 && p[2] === 0xff) return { mime: 'image/jpeg', ext: '.jpg' };
+  if (p[0] === 0x89 && p[1] === 0x50 && p[2] === 0x4e && p[3] === 0x47) return { mime: 'image/png', ext: '.png' };
+  if (String.fromCharCode(...p.slice(0, 4)) === 'RIFF' && String.fromCharCode(...p.slice(8, 12)) === 'WEBP') return { mime: 'image/webp', ext: '.webp' };
+  throw new FuelReportError('FILE_TYPE_INVALID', 422);
+}
+
+/** Parses "YYYY-MM-DDTHH:mm" in Argentina time and keeps it within the last 60 days. */
+export function parseLoadedAt(value: string, now = new Date()) {
+  const date = new Date(`${value}:00${AR_OFFSET}`);
+  if (Number.isNaN(date.getTime())) throw new FuelReportError('LOAD_DATE_INVALID', 422);
+  if (date.getTime() > now.getTime() + 60 * 60 * 1000 || date.getTime() < now.getTime() - 60 * 24 * 60 * 60 * 1000) throw new FuelReportError('LOAD_DATE_INVALID', 422);
+  return date;
+}
+
+type ReportDbRow = {
+  id: string; version: number; status: FuelStatus; zone: string; loaded_at: string | Date; station: string; fuel: FuelReportRow['fuel'];
+  liters: string | number; operation: FuelReportRow['operation']; site_code: string | null; site_name: string | null; vehicle_plate: string | null;
+  odometer_km: number | null; payment: FuelReportRow['payment']; ticket_number: string | null; sytex_form: string | null; notes: string;
+  review_comment: string; reviewer_name: string | null; reviewed_at: string | Date | null; reporter_name: string; reporter_id: string; created_at: string | Date;
+  previous_km: number | null;
+};
+const iso = (v: string | Date | null) => v === null ? null : new Date(v).toISOString();
+/** Local (UTC-3) "YYYY-MM-DDTHH:mm" for display and file names. */
+export function localStamp(v: string | Date) { return new Date(new Date(v).getTime() - 3 * 3600 * 1000).toISOString().slice(0, 16); }
+
+const REPORT_SELECT = `SELECT r.id,r.version,r.status,r.zone,r.loaded_at,r.station,r.fuel,r.liters,r.operation,r.site_code,r.site_name,r.vehicle_plate,r.odometer_km,
+  r.payment,r.ticket_number,r.sytex_form,r.notes,r.review_comment,rv.name AS reviewer_name,r.reviewed_at,u.name AS reporter_name,r.reporter_id,r.created_at,
+  (SELECT p.odometer_km FROM fnet_fuel_reports p WHERE p.vehicle_plate=r.vehicle_plate AND p.id<>r.id AND p.status<>'ANULADA' AND p.loaded_at<r.loaded_at ORDER BY p.loaded_at DESC LIMIT 1) AS previous_km
+  FROM fnet_fuel_reports r JOIN app_users u ON u.id=r.reporter_id LEFT JOIN app_users rv ON rv.id=r.reviewed_by`;
+
+function toRow(r: ReportDbRow, files: { id: string; report_id: string; kind: 'TICKET' | 'EXTRA'; file_name: string }[]): FuelReportRow {
+  const kmWarning = r.vehicle_plate !== null && r.odometer_km !== null && r.previous_km !== null && r.odometer_km <= r.previous_km;
+  return {
+    id: r.id, version: r.version, status: r.status, zone: r.zone, loadedAt: localStamp(r.loaded_at), station: r.station, fuel: r.fuel, liters: Number(r.liters),
+    operation: r.operation, siteCode: r.site_code, siteName: r.site_name, vehiclePlate: r.vehicle_plate, odometerKm: r.odometer_km, payment: r.payment,
+    ticketNumber: r.ticket_number, sytexForm: r.sytex_form, notes: r.notes, reviewComment: r.review_comment, reviewedBy: r.reviewer_name, reviewedAt: iso(r.reviewed_at),
+    reporter: r.reporter_name, reporterId: r.reporter_id, createdAt: iso(r.created_at)!, previousKm: r.previous_km, kmWarning,
+    files: files.filter(f => f.report_id === r.id).map(f => ({ id: f.id, kind: f.kind, fileName: f.file_name })),
+  };
+}
+
+async function loadRows(db: FuelDb, where: string, values: unknown[], limit = 500) {
+  const rows = await db.query<ReportDbRow>(`${REPORT_SELECT} ${where} ORDER BY r.loaded_at DESC, r.created_at DESC LIMIT ${limit}`, values);
+  if (!rows.length) return [];
+  const files = await db.query<{ id: string; report_id: string; kind: 'TICKET' | 'EXTRA'; file_name: string }>(
+    'SELECT id,report_id,kind,file_name FROM fnet_fuel_report_files WHERE report_id = ANY($1::uuid[]) ORDER BY position', [rows.map(r => r.id)]);
+  return rows.map(r => toRow(r, files));
+}
+
+/** All callers must wrap this operation in one transaction. */
+export async function createFuelReport(db: FuelDb, user: User, raw: FuelReportInput, ticket: FuelUpload, extras: FuelUpload[] = [], now = new Date()) {
+  await assertReporter(db, user);
+  const input = fuelReportInputSchema.parse(raw);
+  if (extras.length > FUEL_MAX_EXTRA) throw new FuelReportError('TOO_MANY_FILES', 422);
+  const photos = [ticket, ...extras].map((f, i) => ({ ...f, ...inspectFuelPhoto(f.bytes), hash: sha(f.bytes), position: i }));
+  if (new Set(photos.map(p => p.hash)).size !== photos.length) throw new FuelReportError('DUPLICATE_PHOTO', 409);
+  const loadedAt = parseLoadedAt(input.loadedAt, now);
+  const normalized = {
+    ...input, siteCode: input.siteCode ? normalizeSiteCode(input.siteCode) : null,
+    // Keep only the fields that apply to the operation so stray inputs are not stored.
+    vehiclePlate: input.operation === 'VEHICULO' ? input.vehiclePlate : null, odometerKm: input.operation === 'VEHICULO' ? input.odometerKm : null,
+  };
+  const requestHash = sha({ ...normalized, requestId: undefined, photos: photos.map(p => p.hash) });
+
+  const [previous] = await db.query<{ id: string; request_hash: string; reporter_id: string }>('SELECT id,request_hash,reporter_id FROM fnet_fuel_reports WHERE request_id=$1::uuid', [input.requestId]);
+  if (previous) {
+    if (previous.request_hash !== requestHash || previous.reporter_id !== user.id) throw new FuelReportError('REQUEST_KEY_REUSED', 409);
+    return { id: previous.id, alreadySaved: true };
+  }
+  const key = ticketKey(normalized.ticketNumber);
+  if (key) {
+    const dup = await db.query('SELECT 1 FROM fnet_fuel_reports WHERE ticket_key=$1 AND status<>\'ANULADA\'', [key]);
+    if (dup.length) throw new FuelReportError('DUPLICATE_TICKET', 409);
+  }
+  const samePhoto = await db.query(`SELECT 1 FROM fnet_fuel_report_files f JOIN fnet_fuel_reports r ON r.id=f.report_id
+    WHERE f.file_hash = ANY($1::text[]) AND r.status<>'ANULADA' LIMIT 1`, [photos.map(p => p.hash)]);
+  if (samePhoto.length) throw new FuelReportError('DUPLICATE_PHOTO', 409);
+
+  const id = randomUUID();
+  await db.query(`INSERT INTO fnet_fuel_reports(id,request_id,request_hash,reporter_id,zone,loaded_at,station,fuel,liters,operation,site_code,site_name,vehicle_plate,odometer_km,payment,ticket_number,ticket_key,sytex_form,notes)
+    VALUES($1::uuid,$2::uuid,$3,$4::uuid,$5,$6::timestamptz,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19) RETURNING id`,
+  [id, input.requestId, requestHash, user.id, normalized.zone, loadedAt.toISOString(), normalized.station, normalized.fuel, normalized.liters, normalized.operation,
+    normalized.siteCode, normalized.siteName, normalized.vehiclePlate, normalized.odometerKm, normalized.payment, normalized.ticketNumber, key, normalized.sytexForm, normalized.notes]);
+  const named = { loadedAt: localStamp(loadedAt), operation: normalized.operation, siteCode: normalized.siteCode, vehiclePlate: normalized.vehiclePlate, ticketNumber: normalized.ticketNumber, liters: normalized.liters };
+  for (const p of photos) {
+    await db.query(`INSERT INTO fnet_fuel_report_files(id,report_id,kind,position,file_name,mime_type,byte_count,file_hash,content) VALUES($1::uuid,$2::uuid,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
+      [randomUUID(), id, p.position === 0 ? 'TICKET' : 'EXTRA', p.position, fuelPhotoName(named, p.position, p.ext), p.mime, p.bytes.length, p.hash, Buffer.from(p.bytes)]);
+  }
+  await db.query('INSERT INTO fnet_fuel_report_events(id,report_id,type,actor_id) VALUES($1::uuid,$2::uuid,\'CREATED\',$3::uuid) RETURNING id', [randomUUID(), id, user.id]);
+  return { id };
+}
+
+const filtersSchema = z.object({
+  status: z.enum(['PENDIENTE', 'OK', 'OBSERVADA', 'ANULADA', 'TODAS']).default('TODAS'),
+  zone: z.string().trim().max(80).default(''),
+  month: z.string().regex(/^\d{4}-\d{2}$/).or(z.literal('')).default(''),
+});
+export async function listFuelReports(db: FuelDb, user: User, raw: Partial<z.infer<typeof filtersSchema>> = {}) {
+  assertActive(user);
+  const f = filtersSchema.parse(raw);
+  const reviewer = await canReview(db, user);
+  if (user.role === 'TECHNICIAN') {
+    const rows = await loadRows(db, 'WHERE r.reporter_id=$1::uuid', [user.id], 100);
+    // The technician's own zone comes first so the form can default to it.
+    const zones = (await db.query<{ zone: string }>('SELECT zone FROM fnet_fuel_technicians WHERE user_id=$1::uuid', [user.id])).map(z => z.zone);
+    return { rows, canReview: false, zones };
+  }
+  if (!reviewer && user.role !== 'MANAGER') throw new FuelReportError('FORBIDDEN', 403);
+  const where: string[] = [], values: unknown[] = [];
+  if (f.status !== 'TODAS') { values.push(f.status); where.push(`r.status=$${values.length}`); }
+  if (f.zone) { values.push(f.zone); where.push(`r.zone=$${values.length}`); }
+  if (f.month) { values.push(`${f.month}-01T00:00:00${AR_OFFSET}`); where.push(`r.loaded_at >= $${values.length}::timestamptz AND r.loaded_at < ($${values.length}::timestamptz + interval '1 month')`); }
+  const rows = await loadRows(db, where.length ? `WHERE ${where.join(' AND ')}` : '', values);
+  const zones = (await db.query<{ zone: string }>('SELECT DISTINCT zone FROM (SELECT zone FROM fnet_fuel_reports UNION SELECT zone FROM fnet_fuel_technicians) z ORDER BY zone')).map(z => z.zone);
+  return { rows, canReview: reviewer, zones };
+}
+
+/** All callers must wrap this operation in one transaction. */
+export async function reviewFuelReport(db: FuelDb, user: User, raw: z.input<typeof fuelReviewSchema>) {
+  assertActive(user);
+  const input = fuelReviewSchema.parse(raw);
+  const [report] = await db.query<{ id: string; version: number; status: FuelStatus; reporter_id: string }>('SELECT id,version,status,reporter_id FROM fnet_fuel_reports WHERE id=$1::uuid FOR UPDATE', [input.id]);
+  if (!report) throw new FuelReportError('NOT_FOUND', 404);
+  const reviewer = await canReview(db, user);
+  // Technicians may only withdraw their own load while it is still open, to load it again correctly.
+  const ownWithdraw = user.role === 'TECHNICIAN' && report.reporter_id === user.id && input.status === 'ANULADA' && ['PENDIENTE', 'OBSERVADA'].includes(report.status);
+  if (!reviewer && !ownWithdraw) throw new FuelReportError('FORBIDDEN', 403);
+  if (report.version !== input.version) throw new FuelReportError('STALE_VERSION', 409);
+  if (report.status === input.status && !input.comment) return { id: report.id, version: report.version, unchanged: true };
+  if (report.status === 'ANULADA' && input.status !== 'ANULADA') {
+    const [own] = await db.query<{ ticket_key: string | null }>('SELECT ticket_key FROM fnet_fuel_reports WHERE id=$1::uuid', [report.id]);
+    if (own?.ticket_key && (await db.query('SELECT 1 FROM fnet_fuel_reports WHERE ticket_key=$1 AND status<>\'ANULADA\' AND id<>$2::uuid', [own.ticket_key, report.id])).length) throw new FuelReportError('DUPLICATE_TICKET', 409);
+  }
+  const [saved] = await db.query<{ version: number }>(`UPDATE fnet_fuel_reports SET status=$2,review_comment=$3,reviewed_by=$4::uuid,reviewed_at=CURRENT_TIMESTAMP,version=version+1,updated_at=CURRENT_TIMESTAMP
+    WHERE id=$1::uuid RETURNING version`, [report.id, input.status, input.comment, user.id]);
+  await db.query('INSERT INTO fnet_fuel_report_events(id,report_id,type,comment,actor_id) VALUES($1::uuid,$2::uuid,$3,$4,$5::uuid) RETURNING id', [randomUUID(), report.id, input.status, input.comment, user.id]);
+  return { id: report.id, version: saved.version };
+}
+
+export async function fuelReportFile(db: FuelDb, user: User, id: string) {
+  assertActive(user); uuid.parse(id);
+  const [file] = await db.query<{ content: Uint8Array; mime_type: string; file_name: string; reporter_id: string }>(
+    'SELECT f.content,f.mime_type,f.file_name,r.reporter_id FROM fnet_fuel_report_files f JOIN fnet_fuel_reports r ON r.id=f.report_id WHERE f.id=$1::uuid', [id]);
+  if (!file) throw new FuelReportError('NOT_FOUND', 404);
+  if (file.reporter_id !== user.id && !(await canReview(db, user)) && user.role !== 'MANAGER') throw new FuelReportError('NOT_FOUND', 404);
+  return file;
+}
+
+/** Photos for the OneDrive copy: folder of the month + self-describing name, newest uploads after `since`. */
+export async function fuelPhotoExport(db: FuelDb, user: User, since: string | null) {
+  if (!(await canReview(db, user))) throw new FuelReportError('FORBIDDEN', 403);
+  const from = since ? z.string().datetime({ offset: true }).parse(since) : '1970-01-01T00:00:00Z';
+  const rows = await db.query<{ id: string; file_name: string; loaded_at: string | Date; created_at: string | Date; status: FuelStatus; zone: string }>(
+    `SELECT f.id,f.file_name,r.loaded_at,f.created_at,r.status,r.zone FROM fnet_fuel_report_files f JOIN fnet_fuel_reports r ON r.id=f.report_id
+     WHERE r.status<>'ANULADA' AND f.created_at > $1::timestamptz ORDER BY f.created_at LIMIT 1000`, [from]);
+  return rows.map(r => ({ id: r.id, fileName: r.file_name, folder: monthFolder(localStamp(r.loaded_at)), zone: r.zone, status: r.status, uploadedAt: iso(r.created_at)! }));
+}
+
+export async function listFuelTechnicians(db: FuelDb, user: User) {
+  if (!user.active || user.role !== 'ADMIN') throw new FuelReportError('FORBIDDEN', 403);
+  return db.query<{ id: string; name: string; email: string; active: boolean; zone: string }>(
+    'SELECT u.id,u.name,u.email,u.active,t.zone FROM fnet_fuel_technicians t JOIN app_users u ON u.id=t.user_id ORDER BY t.zone,u.name');
+}
+/** All callers must wrap this operation in one transaction; the password is hashed by the caller. */
+export async function saveFuelTechnician(db: FuelDb, user: User, input: { action: 'create'; email: string; name: string; zone: string; passwordHash: string } | { action: 'update'; userId: string; zone: string; active: boolean }) {
+  if (!user.active || user.role !== 'ADMIN') throw new FuelReportError('FORBIDDEN', 403);
+  if (input.action === 'create') {
+    if ((await db.query('SELECT 1 FROM app_users WHERE email=$1', [input.email])).length) throw new FuelReportError('EMAIL_IN_USE', 409);
+    const id = randomUUID();
+    await db.query('INSERT INTO app_users(id,email,name,password_hash,role,active,updated_at) VALUES($1::uuid,$2,$3,$4,\'TECHNICIAN\',true,CURRENT_TIMESTAMP) RETURNING id', [id, input.email, input.name, input.passwordHash]);
+    await db.query('INSERT INTO fnet_fuel_technicians(user_id,zone,created_by) VALUES($1::uuid,$2,$3::uuid) RETURNING user_id', [id, input.zone, user.id]);
+    return { id };
+  }
+  const [tech] = await db.query<{ user_id: string }>('SELECT user_id FROM fnet_fuel_technicians WHERE user_id=$1::uuid FOR UPDATE', [input.userId]);
+  if (!tech) throw new FuelReportError('NOT_FOUND', 404);
+  await db.query('UPDATE fnet_fuel_technicians SET zone=$2,updated_at=CURRENT_TIMESTAMP WHERE user_id=$1::uuid RETURNING user_id', [input.userId, input.zone]);
+  await db.query('UPDATE app_users SET active=$2,updated_at=CURRENT_TIMESTAMP WHERE id=$1::uuid AND role=\'TECHNICIAN\' RETURNING id', [input.userId, input.active]);
+  if (!input.active) await db.query('DELETE FROM app_sessions WHERE user_id=$1::uuid RETURNING id', [input.userId]);
+  return { id: input.userId };
+}

@@ -2,7 +2,7 @@ import { compare } from "bcryptjs";
 import { isIP } from "node:net";
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { databaseUserToContract, SESSION_COOKIE, SESSION_SECONDS } from "@/server/auth";
+import { databaseUserToContract, SESSION_COOKIE, SESSION_SECONDS, TECH_SESSION_COOKIE, TECH_SESSION_SECONDS } from "@/server/auth";
 import { getPrismaClient } from "@/server/prisma";
 import { hasAllowedRequestOrigin } from "@/server/request-origin";
 import { createLoginSession } from "@/server/services/auth-sessions";
@@ -83,22 +83,23 @@ export async function POST(request: Request) {
 
     const row = await getPrismaClient().app_users.findUnique({ where: { email: parsed.data.email } });
     const passwordMatches = await compare(parsed.data.password, row?.passwordHash ?? DUMMY_PASSWORD_HASH);
-    if (!row || !row.active || !["ADMIN", "COORDINATOR"].includes(row.role) || !passwordMatches) {
+    if (!row || !row.active || !["ADMIN", "COORDINATOR", "TECHNICIAN"].includes(row.role) || !passwordMatches) {
       return json({ code: "INVALID_CREDENTIALS" }, 401);
     }
 
     const user = databaseUserToContract(row);
-    const session = await createLoginSession(user.id);
+    const technician = user.role === "TECHNICIAN";
+    const session = await createLoginSession(user.id, technician ? TECH_SESSION_SECONDS : SESSION_SECONDS);
     await Promise.all([clearLoginRateLimit(ipKey), clearLoginRateLimit(accountKey)]);
     const response = json({ user, expiresAt: session.expiresAt.toISOString() }, 200);
     response.cookies.set({
-      name: SESSION_COOKIE,
+      name: technician ? TECH_SESSION_COOKIE : SESSION_COOKIE,
       value: session.token,
       httpOnly: true,
       secure: process.env.NODE_ENV === "production",
       sameSite: "strict",
       path: "/",
-      maxAge: SESSION_SECONDS,
+      maxAge: technician ? TECH_SESSION_SECONDS : SESSION_SECONDS,
     });
     return response;
   } catch {
