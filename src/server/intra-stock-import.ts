@@ -58,8 +58,8 @@ export function parseIntraRows(sheet: unknown[][]): IntraLine[] {
   return rows.map(r => ({ ...r, duplicate: (seen.get(r.id.split(':')[0]) ?? 0) > 1 }));
 }
 
-export function inspectIntraXlsx(bytes: Uint8Array, rowLimit = 2020) {
-  if (!bytes.length || bytes.length > INTRA_FILE_LIMIT) throw new SupplyError('INTRA_FILE_TOO_LARGE', 413);
+export function inspectIntraXlsx(bytes: Uint8Array, rowLimit = 2020, byteLimit = INTRA_FILE_LIMIT) {
+  if (!bytes.length || bytes.length > byteLimit) throw new SupplyError('INTRA_FILE_TOO_LARGE', 413);
   let expanded = 0, count = 0;
   const names = new Set<string>();
   try {
@@ -93,14 +93,14 @@ export async function parseIntraXlsx(bytes: Uint8Array) {
   try { return parseIntraRows(await readSheet(Buffer.from(bytes), { trim: false })); }
   catch (error) { if (error instanceof SupplyError) throw error; return invalid(); }
 }
-export async function readIntraUpload(request: Request) {
-  if (Number(request.headers.get('content-length') ?? 0) > INTRA_FILE_LIMIT) throw new SupplyError('INTRA_FILE_TOO_LARGE', 413);
+export async function readIntraUpload(request: Request, limit = INTRA_FILE_LIMIT) {
+  if (Number(request.headers.get('content-length') ?? 0) > limit) throw new SupplyError('INTRA_FILE_TOO_LARGE', 413);
   const reader = request.body?.getReader(); if (!reader) return invalid();
   const chunks: Uint8Array[] = []; let size = 0;
   for (;;) {
     const { done, value } = await reader.read(); if (done) break;
     size += value.length;
-    if (size > INTRA_FILE_LIMIT) { await reader.cancel(); throw new SupplyError('INTRA_FILE_TOO_LARGE', 413); }
+    if (size > limit) { await reader.cancel(); throw new SupplyError('INTRA_FILE_TOO_LARGE', 413); }
     chunks.push(value);
   }
   return Buffer.concat(chunks);

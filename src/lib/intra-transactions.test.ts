@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import type { IntraTransaction } from '@/contracts/intra-transactions';
+import type { IntraTransaction, IntraUsage } from '@/contracts/intra-transactions';
 import type { Material, SiteFuelLoad } from '@/contracts/operations';
-import { invoiceBalances, invoiceNumberKey, matchIntraTransactions, purchaseDates, sytexFormLink, transactionInvoiceKey } from './intra-transactions';
+import { invoiceBalances, invoiceNumberKey, matchIntraTransactions, purchaseDates, sytexFormLink, transactionInvoiceKey, usageOutsideListing } from './intra-transactions';
 
 const formId = '00000000-0000-4000-8000-000000000001';
 const link = 'https://fv.sytex.io/es/1/d/f/' + formId;
@@ -91,5 +91,19 @@ describe('Intra purchase dates', () => {
     expect(dates[transactionInvoiceKey(rows[0])]).toEqual({ date: '2026-06-20', source: 'INTRA' });
     expect(dates[transactionInvoiceKey(rows[1])]).toEqual({ date: '2026-11-16', source: 'MENDEL' });
     expect(dates[transactionInvoiceKey(rows[2])]).toBeUndefined();
+  });
+});
+
+describe('Intra "Insumos" export in the cross', () => {
+  const use = (over: Partial<IntraUsage> = {}): IntraUsage => ({ ...row, row: 9, invoice: '0001-00005046', product: 'Filtro AA 50x50x5', scope: 'BLAP - BAM - JUNIN', operation: 'BAM', site: 'BA00110', link: null, used: 2, fuel: false, date: '2026-06-02', purchaseDate: '2026-06-01', loadedAt: '2026-06-10', ...over });
+  it('takes the purchase date of the export before the stock file and Mendel', () => {
+    const listing = [{ ...use(), row: 2 } as IntraTransaction];
+    const dates = purchaseDates(listing, [{ invoice: '0001-00005046', product: 'Filtro AA 50x50x5', scope: 'BLAP - BAM - JUNIN', date: '2026-06-20' }], [{ invoice: '0001-00005046', date: '2026-05-30' }], [use(), use({ purchaseDate: '2026-06-05' })]);
+    expect(dates[transactionInvoiceKey(listing[0])]).toEqual({ date: '2026-06-01', source: 'INTRA' });
+  });
+  it('keeps only the uses the listing does not already show', () => {
+    const listing = [{ ...use({ invoice: '00001-00005046', site: 'BA110' }), row: 2 } as IntraTransaction];
+    const outside = usageOutsideListing([use(), use({ row: 10 }), use({ row: 11, site: 'BA00210' })], listing);
+    expect(outside.map(r => r.row)).toEqual([10, 11]);
   });
 });

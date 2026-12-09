@@ -1,4 +1,4 @@
-import type { IntraTransaction } from '@/contracts/intra-transactions';
+import type { IntraTransaction, IntraUsage } from '@/contracts/intra-transactions';
 import type { Material, SiteFuelLoad } from '@/contracts/operations';
 import { fold, siteCodeKey, zoneCode } from './filters';
 import { milli } from './intra-stock';
@@ -132,11 +132,18 @@ export type PurchaseDate = { date: string; source: 'INTRA' | 'MENDEL' };
 
 /**
  * When each invoice of the listing was bought. The listing only has the date of each download,
- * so it comes from the invoice date of the Intra stock file (same invoice, product and region)
- * or, failing that, from the purchase in Mendel with that invoice number. The earliest wins.
+ * so it comes from the Intra "Insumos" export (F. Factura) or the invoice date of the Intra stock
+ * file (same invoice, product and region), or failing those from the purchase in Mendel with that
+ * invoice number. The earliest wins within each source.
  */
-export function purchaseDates(rows: IntraTransaction[], stock: Pick<IntraTransaction, 'invoice' | 'product' | 'scope' | 'date'>[], mendel: { invoice: string | null; date: string }[]) {
-  const fromStock = new Map<string, string>(), fromMendel = new Map<string, string>();
+export function purchaseDates(rows: IntraTransaction[], stock: Pick<IntraTransaction, 'invoice' | 'product' | 'scope' | 'date'>[], mendel: { invoice: string | null; date: string }[], usage: Pick<IntraUsage, 'invoice' | 'product' | 'scope' | 'purchaseDate'>[] = []) {
+  const fromStock = new Map<string, string>(), fromMendel = new Map<string, string>(), fromUsage = new Map<string, string>(), fromUsageNumber = new Map<string, string>();
+  for (const line of usage) {
+    const key = transactionInvoiceKey(line), known = fromUsage.get(key), number = invoiceNumberKey(line.invoice), byNumber = number && fromUsageNumber.get(number);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(line.purchaseDate)) continue;
+    if (!known || line.purchaseDate < known) fromUsage.set(key, line.purchaseDate);
+    if (number && (!byNumber || line.purchaseDate < byNumber)) fromUsageNumber.set(number, line.purchaseDate);
+  }
   for (const line of stock) {
     const key = transactionInvoiceKey(line), known = fromStock.get(key);
     if (/^\d{4}-\d{2}-\d{2}$/.test(line.date) && (!known || line.date < known)) fromStock.set(key, line.date);
@@ -149,9 +156,25 @@ export function purchaseDates(rows: IntraTransaction[], stock: Pick<IntraTransac
   for (const row of rows) {
     const key = transactionInvoiceKey(row);
     if (result[key]) continue;
-    const intra = fromStock.get(key), bought = fromMendel.get(invoiceNumberKey(row.invoice) ?? '');
+    const number = invoiceNumberKey(row.invoice) ?? '';
+    const intra = fromUsage.get(key) ?? fromStock.get(key) ?? fromUsageNumber.get(number), bought = fromMendel.get(number);
     if (intra) result[key] = { date: intra, source: 'INTRA' };
     else if (bought) result[key] = { date: bought, source: 'MENDEL' };
   }
   return result;
+}
+
+/**
+ * Uses of the "Insumos" export that the transaction listing does not show (mostly before July,
+ * when the listing starts): same invoice, product, site and quantity count as the same use.
+ */
+export function usageOutsideListing(usage: IntraUsage[], listing: IntraTransaction[]) {
+  const key = (row: IntraTransaction) => JSON.stringify([invoiceNumberKey(row.invoice) ?? row.invoice, fold(row.product), siteCodeKey(row.site), milli(row.used)]);
+  const listed = new Map<string, number>();
+  for (const row of listing) listed.set(key(row), (listed.get(key(row)) ?? 0) + 1);
+  return usage.filter(row => {
+    const left = listed.get(key(row)) ?? 0;
+    if (left) listed.set(key(row), left - 1);
+    return !left;
+  });
 }

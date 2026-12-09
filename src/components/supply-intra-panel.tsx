@@ -8,7 +8,7 @@ import { transactionInvoiceKey } from '@/lib/intra-transactions';
 import { milli } from '@/lib/intra-stock';
 import { stockCandidates, supplyDischargeLabels, type SupplyDischargeStatus } from '@/lib/supply-discharge';
 import { materialProject, supplyReviewInput } from '@/lib/supply-review';
-import { opCall, useOperation } from './operations-common';
+import { Feedback, notifySessionExpired, opCall, useOperation } from './operations-common';
 import type { useIntraTransactions } from './intra-transaction-control';
 import s from './operations.module.css';
 
@@ -104,5 +104,58 @@ export function SupplyStockSearch({ intra, items, statusOf, zones, onOpen }: { i
     </table></div>
     {!found.length && <p>No hay facturas con saldo para este filtro.</p>}
     {pages > 1 && <div className={s.pager}><button disabled={current <= 1} onClick={() => setPage(current - 1)}>Anterior</button><span>Página {current} de {pages}</span><button disabled={current >= pages} onClick={() => setPage(current + 1)}>Siguiente</button></div>}
+  </details>;
+}
+
+type UsagePreview = { count: number; fuel: number; downloaded: number; duplicates: number; from: string; to: string; previous: string };
+const usageErrors: Record<string, string> = {
+  INTRA_USAGE_HEADERS: 'Elegí el Excel "Insumos" de Intra: necesita las columnas F. Factura, Factura, F. Carga, F. Uso, Producto, Region, CellID, Cant.Fact., Cant.Usada y Estado.',
+  INTRA_TRANSACTION_ROW: 'El Excel está vacío o tiene un renglón incompleto. Revisá los datos del archivo.',
+  INTRA_NUMBER_INVALID: 'Hay una cantidad inválida en el Excel.',
+  INTRA_DATE_INVALID: 'Hay una fecha inválida en el Excel.',
+  INTRA_TRANSACTION_LIMIT: 'El Excel supera el límite de 20.000 renglones.',
+  INTRA_FILE_TOO_LARGE: 'El archivo supera el límite de 10 MB.',
+  INTRA_FILE_INVALID: 'Usá el XLSX tal como lo baja Intra: una sola hoja, sin fórmulas.',
+  STALE_VERSION: 'Se importó otro Excel mientras revisabas este. Volvé a revisarlo.',
+  UNAUTHENTICATED: 'Tu sesión venció.',
+  FORBIDDEN: 'Solo Administración puede importar este Excel.',
+};
+
+/** Import of the Intra "Insumos" export: purchase date of each invoice and every use since January. */
+export function IntraUsageImport({ control }: { control: Intra }) {
+  const op = useOperation();
+  const [file, setFile] = useState<File | null>(null);
+  const [preview, setPreview] = useState<UsagePreview | null>(null);
+  const usage = control.data?.usage;
+  function upload(action: 'preview' | 'import') {
+    if (!file) return;
+    void op.run(async () => {
+      const response = await fetch('/api/operations/intra-usage?action=' + action, {
+        method: 'POST', body: file,
+        headers: { 'x-file-name': encodeURIComponent(file.name), 'x-intra-previous': preview?.previous ?? '' },
+      });
+      if (response.status === 401) notifySessionExpired();
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        if (result.code === 'STALE_VERSION') setPreview(null);
+        throw new Error(usageErrors[result.code] ?? 'No se pudo procesar el Excel de Insumos.');
+      }
+      if (action === 'preview') setPreview(result as UsagePreview);
+      else {
+        setPreview(null);
+        control.refresh();
+        op.setSuccess(result.saved ? 'Excel guardado. Actualizando el cruce.' : 'Este Excel ya estaba guardado.');
+      }
+    });
+  }
+  return <details className={s.card}>
+    <summary><strong>Excel &quot;Insumos&quot; de Intra</strong>{usage ? ` · ${usage.fileName} · usos del ${date(usage.from)} al ${date(usage.to)}` : ' · sin importar'}</summary>
+    <p className={s.note}>Trae la fecha de compra de cada factura y todos los usos desde enero, también los anteriores al listado de transacciones. No trae el link al formulario: sus usos se proponen por sitio, material y fecha como &quot;Posible descarga · confirmar&quot;.</p>
+    <div className={s.toolbar}>
+      <label>Archivo XLSX<input type="file" accept=".xlsx" disabled={op.busy} onChange={event => { setFile(event.target.files?.[0] ?? null); setPreview(null); }}/></label>
+      <button type="button" disabled={!file || op.busy} onClick={() => upload('preview')}>{op.busy && !preview ? 'Revisando…' : 'Revisar Excel'}</button>
+    </div>
+    {preview && <p>{number(preview.count)} usos del {date(preview.from)} al {date(preview.to)} · {number(preview.fuel)} de combustible · {number(preview.downloaded)} descargados o aprobados · {number(preview.duplicates)} renglones repetidos. <button className={s.primary} type="button" disabled={op.busy} onClick={() => upload('import')}>Guardar Excel</button></p>}
+    <Feedback error={op.error} success={op.success}/>
   </details>;
 }

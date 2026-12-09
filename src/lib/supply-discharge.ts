@@ -65,6 +65,13 @@ export function supplyDischarge(item: Material, moves: IntraTransaction[], sugge
  * forms' links) are proposed for the insumos of the same site, zone and material.
  * They are only suggestions: they never count as a confirmed download.
  */
+const DAY = 86400000;
+/** A use of Intra and a form in Sytex are compared only within about four months of each other. */
+const near = (use: string, item: Material) => {
+  const formDay = Date.parse((item.editedAt || item.syncedAt).slice(0, 10)), useDay = Date.parse(use);
+  return !Number.isFinite(formDay) || !Number.isFinite(useDay) || Math.abs(useDay - formDay) <= 120 * DAY;
+};
+
 export function suggestedMoves(rows: IntraTransaction[], linked: Set<number>, items: Material[]) {
   const families = materialFamilies(items);
   const bySite = new Map<string, Material[]>();
@@ -79,9 +86,9 @@ export function suggestedMoves(rows: IntraTransaction[], linked: Set<number>, it
     if (linked.has(row.row) || !row.site) continue;
     const here = bySite.get(JSON.stringify([siteCodeKey(row.site), row.operation.trim().toUpperCase()])) ?? [];
     // "Tercerizados": any material of the site the Intra catalog has no product for, with that quantity.
-    const found = isOutsourced(row.product)
+    const found = (isOutsourced(row.product)
       ? here.filter(item => !hasCatalogFamily(item.description) && item.quantity !== null && milli(Number(item.quantity)) === milli(row.used))
-      : here.filter(item => sameMaterial(row.product, families.get(item.key)!, false));
+      : here.filter(item => sameMaterial(row.product, families.get(item.key)!, false))).filter(item => near(row.date, item));
     for (const item of found) result.set(item.key, [...result.get(item.key) ?? [], row]);
   }
   return result;

@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import type { IntraTransactionReport } from '@/contracts/intra-transactions';
-import { matchIntraTransactions, purchaseDates, transactionInvoiceKey } from '@/lib/intra-transactions';
+import { matchIntraTransactions, purchaseDates, transactionInvoiceKey, usageOutsideListing } from '@/lib/intra-transactions';
 import { operationalDateKey } from '@/lib/operational-timezone';
 import { intraHash, readIntraUpload } from '@/server/intra-stock-import';
 import { parseTransactionXlsx } from '@/server/intra-transactions-import';
@@ -8,6 +8,7 @@ import { requireOperationsSession } from '@/server/operations-http';
 import { getPrismaClient } from '@/server/prisma';
 import { hasAllowedRequestOrigin } from '@/server/request-origin';
 import { assertIntraAdmin, intraState } from '@/server/services/intra-stock';
+import { latestIntraUsage } from '@/server/services/intra-usage';
 import { audit, fail, materials } from '@/server/services/operations';
 import { siteControl } from '@/server/services/site-control';
 import { privateHeaders, supplyFailure } from '@/server/supply-http';
@@ -37,9 +38,11 @@ export async function GET(request: Request) {
     assertIntraAdmin(session.actor);
     const kind = new URL(request.url).searchParams.get('kind');
     if (kind !== 'fuel' && kind !== 'material') fail('INPUT_INVALID', 422);
-    const report = await latest(getPrismaClient());
-    if (!report) return NextResponse.json({ report, links: {}, ambiguous: [] }, { headers: privateHeaders });
-    const rows = report.rows.filter(row => row.fuel === (kind === 'fuel'));
+    const [report, usageReport] = await Promise.all([latest(getPrismaClient()), latestIntraUsage(getPrismaClient())]);
+    if (!report && !usageReport) return NextResponse.json({ report, links: {}, ambiguous: [] }, { headers: privateHeaders });
+    const rows = (report?.rows ?? []).filter(row => row.fuel === (kind === 'fuel'));
+    const usageRows = (usageReport?.rows ?? []).filter(row => row.fuel === (kind === 'fuel'));
+    const usageDates = usageRows.map(row => row.date).sort();
     const [sources, pending, mendel] = await Promise.all([
       kind === 'fuel'
         ? siteControl(session.actor).then(sites => matchIntraTransactions(rows, sites.fuel, []))
@@ -54,8 +57,9 @@ export async function GET(request: Request) {
       if (wanted.has(key)) stock.set(key, !row.duplicate && !stock.has(key) ? row.quantity : null);
     }
     return NextResponse.json({
-      report: { ...report, rows }, ...sources,
-      purchaseDates: purchaseDates(rows, pending.records, mendel),
+      report: report && { ...report, rows }, ...sources,
+      purchaseDates: purchaseDates(rows, pending.records, mendel, usageRows),
+      usage: usageReport && { fileName: usageReport.fileName, importedAt: usageReport.importedAt, from: usageDates[0] ?? '', to: usageDates[usageDates.length - 1] ?? '', rows: usageOutsideListing(usageRows, rows) },
       stock: Object.fromEntries([...stock].filter((entry): entry is [string, number] => entry[1] !== null)),
     }, { headers: privateHeaders });
   } catch (error) { return supplyFailure(error); }

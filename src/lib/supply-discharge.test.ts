@@ -81,3 +81,10 @@ describe('stock candidates and purchase date', () => {
     expect(stockCandidates(move(), items, status).map(c => c.item.key)).toEqual(['before', 'same-day', 'after']);
   });
 });
+
+describe('suggestions within dates', () => {
+  it('only proposes a use within about four months of the form', () => {
+    const items = [item({ key: 'jan', editedAt: '2026-01-15T00:00:00.000Z' }), item({ key: 'nov', editedAt: '2026-11-20T00:00:00.000Z' })];
+    expect([...suggestedMoves([move({ row: -5, date: '2026-11-25' })], new Set(), items).keys()]).toEqual(['nov']);
+  });
+});

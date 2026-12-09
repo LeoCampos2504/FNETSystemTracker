@@ -40,6 +40,12 @@ No hay "cambios chicos que no ameritan pasar por acá": si toca
 
 ## Resueltos
 
+### [Resuelto 2026-12-09] Excel "Insumos" de Intra (aditivo)
+- Quién lo pide: Eugenia (coordinación).
+- Contrato afectado: `src/contracts/intra-transactions.ts` — tipos nuevos `IntraUsage` e `IntraUsageReport`, y campo opcional `usage` en `IntraTransactionResult`.
+- Por qué: el export "Insumos" de Intra trae la fecha de compra (F. Factura) y los usos desde enero; el listado de transacciones arranca en julio y no trae la fecha de compra.
+- Impacto: endpoint nuevo `POST /api/operations/intra-usage?action=preview|import` (hasta 10 MB: Intra lo exporta sin comprimir); se guarda en `ops_events` (`intra:usage-report:v1`). `GET /api/operations/intra-transactions` lo usa para `purchaseDates` y devuelve en `usage` los usos que el listado no muestra. Sin cambios en `Api`, mocks ni Prisma.
+
 ### [Resuelto 2026-12-08] Fecha de compra de las facturas de Intra (aditivo)
 - Quién lo pide: Eugenia (coordinación).
 - Contrato afectado: `src/contracts/intra-transactions.ts` — se agrega `purchaseDates?: Record<string, { date: string; source: 'INTRA' | 'MENDEL' }>` a `IntraTransactionResult`. Es opcional.

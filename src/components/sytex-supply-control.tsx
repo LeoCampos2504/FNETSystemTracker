@@ -11,7 +11,7 @@ import { materialProject, selectedSupplies, SUPPLY_BATCH_LIMIT, type SupplyChoic
 import { SupplyBatchReview, SupplyReviewChoices } from './supply-review-controls';
 import s from './operations.module.css';
 import { IntraTransactionControl, useIntraTransactions } from './intra-transaction-control';
-import { SupplyDischargeCell, SupplyOkCell, SupplyStockSearch } from './supply-intra-panel';
+import { IntraUsageImport, SupplyDischargeCell, SupplyOkCell, SupplyStockSearch } from './supply-intra-panel';
 type SyncStatus={progress?:{done:number;total:number}|null;errorDetail?:string|null;configured:boolean;running:boolean;finishedAt:string|null;result:{projects:number;forms:number;items:number;changed:boolean;since:string;skipped?:string[];incomplete?:number}|null;error:string|null};
 const SYNC_EVERY_MS=5*60*1000;
 // The first time Insumos opens it shows this month, as it did with the month list; afterwards the calendar keeps what was chosen.
@@ -46,8 +46,9 @@ export function SytexSupplyControl(){
  useEffect(()=>{if(!zones.data)return;let active=true;const timer=setTimeout(()=>{setLoading(true);opCall<{items:Material[]}>(operationsUrl('materials',zones.projects)).then(d=>{if(active){setItems(d.items);setError('');setPage(1);}}).catch(e=>{if(active){setError(e.message);setItems([]);}}).finally(()=>{if(active)setLoading(false);});},0);return()=>{active=false;clearTimeout(timer);};},[filter,revision,zones.data]); // eslint-disable-line react-hooks/exhaustive-deps
  const transactionControl=useIntraTransactions('material',!!zones.data?.admin,items);
  // Movements whose Sytex link did not resolve are proposed by site, zone and material.
- const suggested=useMemo(()=>{const data=transactionControl.data,linked=new Set([...Object.keys(data?.links??{}).map(Number),...(data?.ambiguous??[])]);return suggestedMoves(data?.report?.rows??[],linked,items);},[transactionControl.data,items]);
- const discharges=useMemo(()=>new Map(items.map(r=>[r.key,supplyDischarge(r,transactionControl.bySource.get(r.key)??[],suggested.get(r.key)??[],!!transactionControl.data?.report,transactionControl.reviewSources.has(r.key))])),[items,transactionControl.bySource,transactionControl.data,transactionControl.reviewSources,suggested]);
+ // Uses of the Intra "Insumos" export (mostly before July) join as negative row numbers: they never collide with the listing.
+ const suggested=useMemo(()=>{const data=transactionControl.data,linked=new Set([...Object.keys(data?.links??{}).map(Number),...(data?.ambiguous??[])]);return suggestedMoves([...data?.report?.rows??[],...(data?.usage?.rows??[]).map(row=>({...row,row:-row.row}))],linked,items);},[transactionControl.data,items]);
+ const discharges=useMemo(()=>new Map(items.map(r=>[r.key,supplyDischarge(r,transactionControl.bySource.get(r.key)??[],suggested.get(r.key)??[],!!(transactionControl.data?.report||transactionControl.data?.usage),transactionControl.reviewSources.has(r.key))])),[items,transactionControl.bySource,transactionControl.data,transactionControl.reviewSources,suggested]);
  const dischargeOf=(r:Material)=>discharges.get(r.key)??supplyDischarge(r,[],[],false,false);
  const term=search.toLocaleLowerCase(),inMonth=items.filter(r=>inDateRange(r.editedAt||r.syncedAt,range)&&(!chosen.places.length||matchesZone(projectOf(r),chosen,r.subZone??null)));
  const counts=Object.fromEntries(cards.map(c=>[c.view,c.view==='all'?inMonth.length:inMonth.filter(r=>supplyDischargeView(dischargeOf(r).status)===c.view).length])) as Record<SupplyDischargeView,number>;
@@ -62,6 +63,7 @@ export function SytexSupplyControl(){
  {sync&&<p className={s.note} role="status">{syncText(sync)}</p>}
  {zones.data?.admin&&<details className={s.zones}><summary>Cargar Excel de Sytex (carga manual)</summary><SytexSupplyImport onImported={()=>{setRevision(v=>v+1);void opCall<OperationsCatalog>('/api/operations').then(zones.setData).catch(()=>undefined);}}/></details>}
  {zones.data?.admin&&<IntraTransactionControl control={transactionControl}/>}
+ {zones.data?.admin&&<IntraUsageImport control={transactionControl}/>}
  {zones.data?.admin&&<SupplyStockSearch intra={transactionControl} items={items} statusOf={r=>dischargeOf(r).status} zones={selectedZones(chosen.places)} onOpen={formulario=>{setSearch(formulario);setView('all');setPage(1);}}/>}
  <div className={s.stats}>{cards.map(c=><button key={c.view} type="button" aria-pressed={view===c.view} onClick={()=>{setView(v=>c.view==='all'||v===c.view?'all':c.view);setPage(1);}}>{c.label}<strong>{counts[c.view]}</strong><small>{c.hint}</small></button>)}</div>
  <div className={s.toolbar}><input aria-label="Buscar insumo" placeholder="Buscar formulario, material, sitio, técnico o factura…" size={44} value={search} onChange={e=>{setSearch(e.target.value);setPage(1);}}/>{zones.data&&<a className={s.button} href={operationsUrl('materials',zones.projects,undefined,true)+(range.from?'&from='+range.from:'')+(range.to?'&to='+range.to:'')+chosen.places.map(p=>'&place='+encodeURIComponent(p)).join('')}>Descargar Excel</a>}</div>
