@@ -16,7 +16,9 @@ describe("Railway application database preparation", () => {
     expect(subzone?.tables).toEqual([{ name: "ops_guard_crews", columns: ["sub_zone"] }]);
     const fuelSubzone = migrations.find(({ name }) => name === "20261210_add_fuel_subzones");
     expect(fuelSubzone?.tables).toEqual([{ name: "fnet_fuel_reports", columns: ["sub_zone"] }, { name: "fnet_fuel_technicians", columns: ["sub_zone"] }]);
-    const createMigrations = migrations.filter(migration => migration !== subzone && migration !== fuelSubzone);
+    const fuelMendel = migrations.find(({ name }) => name === "20261211_add_fuel_mendel_payment");
+    expect(fuelMendel?.tables).toEqual([{ name: "fnet_fuel_reports", columns: ["payment", "payment_note"] }]);
+    const createMigrations = migrations.filter(migration => migration !== subzone && migration !== fuelSubzone && migration !== fuelMendel);
     expect(createMigrations.flatMap((migration) => migration.tables.map((table) => table.name)).sort()).toEqual([
       "fnet_audit_people", "fnet_audit_records", "fnet_audit_files",
       "fnet_fuel_technicians", "fnet_fuel_reports", "fnet_fuel_report_files", "fnet_fuel_report_events",

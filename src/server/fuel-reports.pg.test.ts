@@ -11,7 +11,7 @@ const other = { ...admin, id: '00000000-0000-4000-8000-000000000004', role: 'TEC
 const ctic = { ...admin, id: '00000000-0000-4000-8000-000000000005', role: 'COORDINATOR', name: 'Consulta CTIC' } as User;
 const now = new Date('2026-12-09T15:00:00-03:00');
 const jpeg = (n: number) => new Uint8Array([0xff, 0xd8, 0xff, 0xe0, n, n + 1, n + 2]);
-const base = { zone: 'Salta - Metán', loadedAt: '2026-12-06T09:24', station: 'YPF Machaca Güemes', fuel: 'DIESEL_500' as const, liters: 100, operation: 'GENERADOR' as const, siteCode: 'st00078', payment: 'YPF_RUTA' as const, ticketNumber: '0427', notes: '' };
+const base = { zone: 'Salta - Metán', loadedAt: '2026-12-06T09:24', station: 'YPF Machaca Güemes', fuel: 'DIESEL_500' as const, liters: 100, operation: 'GENERADOR' as const, siteCode: 'st00078', sytexForm: 'FO-26-100001', payment: 'YPF_RUTA' as const, ticketNumber: '0427', notes: '' };
 
 let pg: PGlite, db: FuelDb;
 const tx = <T,>(fn: (db: FuelDb) => Promise<T>) => pg.transaction(t => fn({ query: async <R,>(sql: string, params: unknown[] = []) => (await t.query<R>(sql, params)).rows }));
@@ -30,11 +30,16 @@ beforeEach(async () => {
     CREATE TABLE sytex_task_dates(code TEXT, sub_zone TEXT NOT NULL DEFAULT '');
     INSERT INTO sytex_task_dates VALUES ('TA-1','METAN'),('TA-2','Orán'),('TA-3',''),('TA-9','Huérfana');
     CREATE TABLE ops_guard_crews(zone TEXT, sub_zone TEXT NOT NULL DEFAULT '');
-    INSERT INTO ops_guard_crews VALUES ('NON','Metán'),('NON','Jujuy');`);
+    INSERT INTO ops_guard_crews VALUES ('NON','Metán'),('NON','Jujuy');
+    CREATE TABLE sytex_supply_form_contexts(code TEXT, site_code TEXT, site_name TEXT);
+    INSERT INTO sytex_supply_form_contexts VALUES ('FO-26-200002','ST00263','Orán Centro');
+    CREATE TABLE sytex_site_answers(form_code TEXT, site_code TEXT, site_name TEXT);
+    INSERT INTO sytex_site_answers VALUES ('FO-26-300003','ST00012','');`);
   for (const u of [admin, coord, tech, other, ctic]) await pg.query('INSERT INTO app_users(id,email,name,role) VALUES($1,$2,$3,$4)', [u.id, `${u.id}@x.test`, u.name, u.role]);
   await pg.query('INSERT INTO ops_ctic_users VALUES($1)', [ctic.id]);
   await pg.exec(readFileSync(new URL('../../prisma/migrations/20261209_add_fuel_reports/migration.sql', import.meta.url), 'utf8'));
   await pg.exec(readFileSync(new URL('../../prisma/migrations/20261210_add_fuel_subzones/migration.sql', import.meta.url), 'utf8'));
+  await pg.exec(readFileSync(new URL('../../prisma/migrations/20261211_add_fuel_mendel_payment/migration.sql', import.meta.url), 'utf8'));
   for (const t of [tech, other]) await pg.query('INSERT INTO fnet_fuel_technicians(user_id,zone,created_by) VALUES($1,$2,$3)', [t.id, 'Salta - Metán', admin.id]);
 });
 afterEach(async () => { await pg.close(); });
@@ -52,6 +57,27 @@ it('saves a generator load with its ticket photo, normalized site and a self-des
   expect(rows).toHaveLength(1);
   expect(rows[0]).toMatchObject({ id, status: 'PENDIENTE', siteCode: 'ST078', liters: 100, loadedAt: '2026-12-06T09:24', reporter: 'Técnico Uno' });
   expect(rows[0].files).toEqual([{ id: expect.any(String), kind: 'TICKET', fileName: '2026-12-06_GENERADOR_ST078_Ticket-0427_100L.jpg' }]);
+});
+
+it('identifies generator loads by their Sytex form and takes the site from Sytex', async () => {
+  await expect(create(tech, { sytexForm: null, ticketNumber: '11' }, jpeg(11))).rejects.toThrow();
+  await create(tech, { siteCode: null, sytexForm: 'fo-26-200002', ticketNumber: '12' }, jpeg(12));
+  await create(tech, { siteCode: null, sytexForm: 'FO-26-300003', ticketNumber: '13' }, jpeg(13));
+  await expect(create(tech, { siteCode: null, sytexForm: 'FO-26-999999', ticketNumber: '14' }, jpeg(14))).rejects.toMatchObject({ code: 'SITE_REQUIRED' });
+  await create(tech, { siteCode: 'ST5', sytexForm: 'FO-26-999999', ticketNumber: '14' }, jpeg(14));
+  const rows = (await listFuelReports(db, tech)).rows;
+  expect(rows.map(r => [r.ticketNumber, r.sytexForm, r.siteCode, r.siteName]).sort()).toEqual([
+    ['12', 'FO-26-200002', 'ST263', 'Orán Centro'], ['13', 'FO-26-300003', 'ST012', null], ['14', 'FO-26-999999', 'ST005', null]]);
+});
+
+it('asks why a load was paid with Mendel and keeps Sytex forms only on generator loads', async () => {
+  await expect(create(tech, { payment: 'MENDEL', ticketNumber: '21' }, jpeg(21))).rejects.toThrow();
+  await create(tech, { payment: 'MENDEL', paymentNote: 'No andaba YPF Ruta', ticketNumber: '21' }, jpeg(21));
+  await create(tech, { operation: 'BIDON', siteCode: null, ticketNumber: '22', paymentNote: 'se ignora' }, jpeg(22));
+  const rows = (await listFuelReports(db, tech)).rows;
+  expect(rows.find(r => r.ticketNumber === '21')).toMatchObject({ payment: 'MENDEL', paymentNote: 'No andaba YPF Ruta' });
+  expect(rows.find(r => r.ticketNumber === '22')).toMatchObject({ operation: 'BIDON', sytexForm: null, paymentNote: '' });
+  expect(rows.find(r => r.ticketNumber === '22')!.files[0].fileName).toBe('2026-12-06_BIM_Ticket-22_100L.jpg');
 });
 
 it('requires plate and odometer for vehicle loads and flags a km that does not advance', async () => {

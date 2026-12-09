@@ -3,13 +3,13 @@ import { z } from 'zod';
 /** Fuel loads reported by technicians from the field (replaces the WhatsApp photo group). */
 export const FUEL_TYPES = ['DIESEL_500', 'INFINIA_DIESEL', 'NAFTA_SUPER', 'NAFTA_INFINIA', 'OTRO'] as const;
 export const FUEL_OPERATIONS = ['GENERADOR', 'VEHICULO', 'BIDON'] as const;
-export const FUEL_PAYMENTS = ['YPF_RUTA', 'EFECTIVO', 'TARJETA', 'OTRO'] as const;
+export const FUEL_PAYMENTS = ['YPF_RUTA', 'MENDEL', 'EFECTIVO', 'TARJETA', 'OTRO'] as const;
 export const FUEL_STATUSES = ['PENDIENTE', 'OK', 'OBSERVADA', 'ANULADA'] as const;
 export type FuelStatus = typeof FUEL_STATUSES[number];
 
 export const fuelTypeLabels: Record<typeof FUEL_TYPES[number], string> = { DIESEL_500: 'Diésel 500', INFINIA_DIESEL: 'Infinia Diésel', NAFTA_SUPER: 'Nafta Súper', NAFTA_INFINIA: 'Nafta Infinia', OTRO: 'Otro' };
-export const fuelOperationLabels: Record<typeof FUEL_OPERATIONS[number], string> = { GENERADOR: 'Generador', VEHICULO: 'Vehículo (camioneta)', BIDON: 'Bidón / reserva' };
-export const fuelPaymentLabels: Record<typeof FUEL_PAYMENTS[number], string> = { YPF_RUTA: 'YPF Ruta', EFECTIVO: 'Efectivo', TARJETA: 'Tarjeta', OTRO: 'Otro' };
+export const fuelOperationLabels: Record<typeof FUEL_OPERATIONS[number], string> = { GENERADOR: 'Generador', VEHICULO: 'Vehículo (camioneta)', BIDON: 'BIM (tanque de la camioneta)' };
+export const fuelPaymentLabels: Record<typeof FUEL_PAYMENTS[number], string> = { YPF_RUTA: 'YPF Ruta', MENDEL: 'Mendel', EFECTIVO: 'Efectivo', TARJETA: 'Tarjeta', OTRO: 'Otro' };
 export const fuelStatusLabels: Record<FuelStatus, string> = { PENDIENTE: 'Pendiente de revisión', OK: 'Revisada OK', OBSERVADA: 'Observada', ANULADA: 'Anulada' };
 
 const clean = (max: number) => z.string().trim().max(max).refine(v => !/[\u0000-\u001f]/.test(v), 'Texto inválido');
@@ -45,11 +45,15 @@ export const fuelReportInputSchema = z.object({
   vehiclePlate: optional(10).transform(v => v ? normalizePlate(v) : null),
   odometerKm: z.number().int().min(0).max(3_000_000).nullable().optional().transform(v => v ?? null),
   payment: z.enum(FUEL_PAYMENTS),
+  /** Why the load was paid with Mendel (normally only when YPF Ruta fails). */
+  paymentNote: clean(500).default(''),
   ticketNumber: optional(40),
   sytexForm: optional(16).transform(v => v ? v.toUpperCase() : null),
   notes: clean(1000).default(''),
 }).strict().superRefine((v, ctx) => {
-  if (v.operation === 'GENERADOR' && !v.siteCode) ctx.addIssue({ code: 'custom', path: ['siteCode'], message: 'Indicá el sitio del generador' });
+  // The generator load is identified by its Sytex form; the site comes from Sytex when it is synced.
+  if (v.operation === 'GENERADOR' && !v.sytexForm) ctx.addIssue({ code: 'custom', path: ['sytexForm'], message: 'Indicá el formulario de Sytex del sitio donde cargás' });
+  if (v.payment === 'MENDEL' && !v.paymentNote) ctx.addIssue({ code: 'custom', path: ['paymentNote'], message: 'Contá por qué se cargó con Mendel' });
   if (v.operation === 'VEHICULO') {
     if (!v.vehiclePlate || !isValidPlate(v.vehiclePlate)) ctx.addIssue({ code: 'custom', path: ['vehiclePlate'], message: 'Indicá la patente (AB123CD o ABC123)' });
     if (v.odometerKm === null) ctx.addIssue({ code: 'custom', path: ['odometerKm'], message: 'Indicá el kilometraje de la unidad' });
@@ -77,7 +81,7 @@ export type FuelReportRow = {
   id: string; version: number; status: FuelStatus; zone: string; subZone: string; loadedAt: string; station: string;
   fuel: typeof FUEL_TYPES[number]; liters: number; operation: typeof FUEL_OPERATIONS[number];
   siteCode: string | null; siteName: string | null; vehiclePlate: string | null; odometerKm: number | null;
-  payment: typeof FUEL_PAYMENTS[number]; ticketNumber: string | null; sytexForm: string | null; notes: string;
+  payment: typeof FUEL_PAYMENTS[number]; paymentNote: string; ticketNumber: string | null; sytexForm: string | null; notes: string;
   reviewComment: string; reviewedBy: string | null; reviewedAt: string | null;
   reporter: string; reporterId: string; createdAt: string; files: FuelReportFile[];
   /** Odometer lower than (or equal to) the previous load of the same plate. */
@@ -90,7 +94,7 @@ export function monthFolder(loadedAt: string) { return `FACTURAS ${MONTHS[Number
 const safe = (v: string) => v.normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/[^A-Za-z0-9-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
 /** Self-describing file name: 2026-12-06_GENERADOR_ST078_Ticket-427_100L_1.jpg */
 export function fuelPhotoName(r: Pick<FuelReportRow, 'loadedAt' | 'operation' | 'siteCode' | 'vehiclePlate' | 'ticketNumber' | 'liters'>, position: number, ext: string) {
-  const target = r.operation === 'VEHICULO' ? r.vehiclePlate : r.operation === 'GENERADOR' ? r.siteCode : 'BIDON';
-  const parts = [r.loadedAt.slice(0, 10), r.operation, safe(target ?? ''), r.ticketNumber ? `Ticket-${safe(r.ticketNumber)}` : 'SinTicket', `${String(r.liters).replace('.', ',')}L`];
+  const target = r.operation === 'VEHICULO' ? r.vehiclePlate : r.operation === 'GENERADOR' ? r.siteCode : '';
+  const parts = [r.loadedAt.slice(0, 10), r.operation === 'BIDON' ? 'BIM' : r.operation, safe(target ?? ''), r.ticketNumber ? `Ticket-${safe(r.ticketNumber)}` : 'SinTicket', `${String(r.liters).replace('.', ',')}L`];
   return `${parts.filter(Boolean).join('_')}${position ? `_${position + 1}` : ''}${ext}`;
 }

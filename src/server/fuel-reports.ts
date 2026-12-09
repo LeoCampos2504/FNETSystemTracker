@@ -52,7 +52,7 @@ export function parseLoadedAt(value: string, now = new Date()) {
 type ReportDbRow = {
   id: string; version: number; status: FuelStatus; zone: string; sub_zone: string; loaded_at: string | Date; station: string; fuel: FuelReportRow['fuel'];
   liters: string | number; operation: FuelReportRow['operation']; site_code: string | null; site_name: string | null; vehicle_plate: string | null;
-  odometer_km: number | null; payment: FuelReportRow['payment']; ticket_number: string | null; sytex_form: string | null; notes: string;
+  odometer_km: number | null; payment: FuelReportRow['payment']; payment_note: string; ticket_number: string | null; sytex_form: string | null; notes: string;
   review_comment: string; reviewer_name: string | null; reviewed_at: string | Date | null; reporter_name: string; reporter_id: string; created_at: string | Date;
   previous_km: number | null;
 };
@@ -61,7 +61,7 @@ const iso = (v: string | Date | null) => v === null ? null : new Date(v).toISOSt
 export function localStamp(v: string | Date) { return new Date(new Date(v).getTime() - 3 * 3600 * 1000).toISOString().slice(0, 16); }
 
 const REPORT_SELECT = `SELECT r.id,r.version,r.status,r.zone,r.sub_zone,r.loaded_at,r.station,r.fuel,r.liters,r.operation,r.site_code,r.site_name,r.vehicle_plate,r.odometer_km,
-  r.payment,r.ticket_number,r.sytex_form,r.notes,r.review_comment,rv.name AS reviewer_name,r.reviewed_at,u.name AS reporter_name,r.reporter_id,r.created_at,
+  r.payment,r.payment_note,r.ticket_number,r.sytex_form,r.notes,r.review_comment,rv.name AS reviewer_name,r.reviewed_at,u.name AS reporter_name,r.reporter_id,r.created_at,
   (SELECT p.odometer_km FROM fnet_fuel_reports p WHERE p.vehicle_plate=r.vehicle_plate AND p.id<>r.id AND p.status<>'ANULADA' AND p.loaded_at<r.loaded_at ORDER BY p.loaded_at DESC LIMIT 1) AS previous_km
   FROM fnet_fuel_reports r JOIN app_users u ON u.id=r.reporter_id LEFT JOIN app_users rv ON rv.id=r.reviewed_by`;
 
@@ -69,7 +69,7 @@ function toRow(r: ReportDbRow, files: { id: string; report_id: string; kind: 'TI
   const kmWarning = r.vehicle_plate !== null && r.odometer_km !== null && r.previous_km !== null && r.odometer_km <= r.previous_km;
   return {
     id: r.id, version: r.version, status: r.status, zone: r.zone, subZone: r.sub_zone, loadedAt: localStamp(r.loaded_at), station: r.station, fuel: r.fuel, liters: Number(r.liters),
-    operation: r.operation, siteCode: r.site_code, siteName: r.site_name, vehiclePlate: r.vehicle_plate, odometerKm: r.odometer_km, payment: r.payment,
+    operation: r.operation, siteCode: r.site_code, siteName: r.site_name, vehiclePlate: r.vehicle_plate, odometerKm: r.odometer_km, payment: r.payment, paymentNote: r.payment_note,
     ticketNumber: r.ticket_number, sytexForm: r.sytex_form, notes: r.notes, reviewComment: r.review_comment, reviewedBy: r.reviewer_name, reviewedAt: iso(r.reviewed_at),
     reporter: r.reporter_name, reporterId: r.reporter_id, createdAt: iso(r.created_at)!, previousKm: r.previous_km, kmWarning,
     files: files.filter(f => f.report_id === r.id).map(f => ({ id: f.id, kind: f.kind, fileName: f.file_name })),
@@ -84,6 +84,14 @@ async function loadRows(db: FuelDb, where: string, values: unknown[], limit = 50
   return rows.map(r => toRow(r, files));
 }
 
+/** Site of a Sytex form, from the synced form contexts or site answers; null when the form is not synced yet. */
+export async function siteOfForm(db: FuelDb, code: string) {
+  const [row] = await db.query<{ site_code: string; site_name: string }>(`SELECT site_code, site_name FROM (
+      SELECT site_code, site_name, 1 AS rank FROM sytex_supply_form_contexts WHERE code=$1 AND site_code<>''
+      UNION ALL SELECT site_code, site_name, 2 FROM sytex_site_answers WHERE form_code=$1 AND site_code<>'') s ORDER BY rank LIMIT 1`, [code.toUpperCase()]);
+  return row ? { siteCode: row.site_code, siteName: row.site_name } : null;
+}
+
 /** All callers must wrap this operation in one transaction. */
 export async function createFuelReport(db: FuelDb, user: User, raw: FuelReportInput, ticket: FuelUpload, extras: FuelUpload[] = [], now = new Date()) {
   await assertReporter(db, user);
@@ -96,7 +104,14 @@ export async function createFuelReport(db: FuelDb, user: User, raw: FuelReportIn
     ...input, siteCode: input.siteCode ? normalizeSiteCode(input.siteCode) : null,
     // Keep only the fields that apply to the operation so stray inputs are not stored.
     vehiclePlate: input.operation === 'VEHICULO' ? input.vehiclePlate : null, odometerKm: input.operation === 'VEHICULO' ? input.odometerKm : null,
+    // Only generator loads go to a Sytex form; vehicle and BIM loads are reserves of the crew.
+    sytexForm: input.operation === 'GENERADOR' ? input.sytexForm : null, paymentNote: input.payment === 'MENDEL' ? input.paymentNote : '',
   };
+  if (normalized.operation === 'GENERADOR' && !normalized.siteCode) {
+    const site = await siteOfForm(db, normalized.sytexForm!);
+    if (!site) throw new FuelReportError('SITE_REQUIRED', 422);
+    normalized.siteCode = normalizeSiteCode(site.siteCode); normalized.siteName = normalized.siteName ?? (site.siteName || null);
+  }
   const requestHash = sha({ ...normalized, requestId: undefined, photos: photos.map(p => p.hash) });
 
   const [previous] = await db.query<{ id: string; request_hash: string; reporter_id: string }>('SELECT id,request_hash,reporter_id FROM fnet_fuel_reports WHERE request_id=$1::uuid', [input.requestId]);
@@ -114,10 +129,10 @@ export async function createFuelReport(db: FuelDb, user: User, raw: FuelReportIn
   if (samePhoto.length) throw new FuelReportError('DUPLICATE_PHOTO', 409);
 
   const id = randomUUID();
-  await db.query(`INSERT INTO fnet_fuel_reports(id,request_id,request_hash,reporter_id,zone,loaded_at,station,fuel,liters,operation,site_code,site_name,vehicle_plate,odometer_km,payment,ticket_number,ticket_key,sytex_form,notes,sub_zone)
-    VALUES($1::uuid,$2::uuid,$3,$4::uuid,$5,$6::timestamptz,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20) RETURNING id`,
+  await db.query(`INSERT INTO fnet_fuel_reports(id,request_id,request_hash,reporter_id,zone,loaded_at,station,fuel,liters,operation,site_code,site_name,vehicle_plate,odometer_km,payment,ticket_number,ticket_key,sytex_form,notes,sub_zone,payment_note)
+    VALUES($1::uuid,$2::uuid,$3,$4::uuid,$5,$6::timestamptz,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21) RETURNING id`,
   [id, input.requestId, requestHash, user.id, normalized.zone, loadedAt.toISOString(), normalized.station, normalized.fuel, normalized.liters, normalized.operation,
-    normalized.siteCode, normalized.siteName, normalized.vehiclePlate, normalized.odometerKm, normalized.payment, normalized.ticketNumber, key, normalized.sytexForm, normalized.notes, normalized.subZone]);
+    normalized.siteCode, normalized.siteName, normalized.vehiclePlate, normalized.odometerKm, normalized.payment, normalized.ticketNumber, key, normalized.sytexForm, normalized.notes, normalized.subZone, normalized.paymentNote]);
   const named = { loadedAt: localStamp(loadedAt), operation: normalized.operation, siteCode: normalized.siteCode, vehiclePlate: normalized.vehiclePlate, ticketNumber: normalized.ticketNumber, liters: normalized.liters };
   for (const p of photos) {
     await db.query(`INSERT INTO fnet_fuel_report_files(id,report_id,kind,position,file_name,mime_type,byte_count,file_hash,content) VALUES($1::uuid,$2::uuid,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,

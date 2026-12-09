@@ -22,6 +22,7 @@ const messages: Record<string, string> = {
   INPUT_INVALID: 'Revisá los campos marcados.',
   FUEL_STORAGE_PENDING: 'El módulo todavía no tiene sus tablas habilitadas. No se guardó nada.',
   EMAIL_IN_USE: 'Ya existe una cuenta con ese correo.',
+  SITE_REQUIRED: 'Ese formulario todavía no está en la app: escribí el código del sitio.',
   INVALID_ORIGIN: 'La solicitud se bloqueó por seguridad. Recargá la página.',
 };
 type ApiError = Error & { fields?: { path: string; message: string }[] };
@@ -55,8 +56,8 @@ const fmtDate = (v: string) => `${v.slice(8, 10)}/${v.slice(5, 7)}/${v.slice(0, 
 const photoUrl = (id: string) => `/api/cargas/archivo?id=${id}`;
 
 type Photo = { blob: Blob; url: string };
-type FormState = { zone: string; subZone: string; loadedAt: string; station: string; fuel: string; liters: string; operation: 'GENERADOR' | 'VEHICULO' | 'BIDON'; siteCode: string; siteName: string; vehiclePlate: string; odometerKm: string; payment: string; ticketNumber: string; sytexForm: string; notes: string };
-const emptyForm = (zone: string, subZone = ''): FormState => ({ zone, subZone, loadedAt: nowLocal(), station: '', fuel: 'DIESEL_500', liters: '', operation: 'GENERADOR', siteCode: '', siteName: '', vehiclePlate: '', odometerKm: '', payment: 'YPF_RUTA', ticketNumber: '', sytexForm: '', notes: '' });
+type FormState = { zone: string; subZone: string; loadedAt: string; station: string; fuel: string; liters: string; operation: 'GENERADOR' | 'VEHICULO' | 'BIDON'; siteCode: string; siteName: string; vehiclePlate: string; odometerKm: string; payment: string; paymentNote: string; ticketNumber: string; sytexForm: string; notes: string };
+const emptyForm = (zone: string, subZone = ''): FormState => ({ zone, subZone, loadedAt: nowLocal(), station: '', fuel: 'DIESEL_500', liters: '', operation: 'GENERADOR', siteCode: '', siteName: '', vehiclePlate: '', odometerKm: '', payment: 'YPF_RUTA', paymentNote: '', ticketNumber: '', sytexForm: '', notes: '' });
 
 function PhotoPicker({ label, photos, max, onAdd, onRemove }: { label: string; photos: Photo[]; max: number; onAdd: (files: File[]) => void; onRemove: (i: number) => void }) {
   const camera = useRef<HTMLInputElement>(null), gallery = useRef<HTMLInputElement>(null);
@@ -87,10 +88,13 @@ function SubZoneSelect({ subZones, zone, value, onChange, label = 'Subzona', emp
   return <label>{label}<select value={value} onChange={e => onChange(e.target.value)}><option value="">{emptyLabel}</option>{options.map(z => <option key={z} value={z}>{z}</option>)}</select></label>;
 }
 
-function LoadForm({ zones, subZones, ownZone, ownSubZone, onSaved }: { zones: string[]; subZones: SubZones; ownZone: string; ownSubZone: string; onSaved: () => void }) {
+const FORM_CODE = /^FO-\d{2}-\d{5,6}$/;
+type FormSite = { code: string; site: { siteCode: string; siteName: string } | null };
+
+function LoadForm({ userName, zones, subZones, ownZone, ownSubZone, onSaved }: { userName: string; zones: string[]; subZones: SubZones; ownZone: string; ownSubZone: string; onSaved: () => void }) {
   const [form, setForm] = useState<FormState>(() => emptyForm(ownZone, ownSubZone));
   const [requestId, setRequestId] = useState(() => crypto.randomUUID());
-  const [ticket, setTicket] = useState<Photo[]>([]), [extras, setExtras] = useState<Photo[]>([]);
+  const [ticket, setTicket] = useState<Photo[]>([]);
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [fields, setFields] = useState<Record<string, string>>({}), [notice, setNotice] = useState('');
   const set = (key: keyof FormState) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => setForm(f => ({ ...f, [key]: e.target.value }));
   const add = (setter: typeof setTicket, max: number) => async (files: File[]) => {
@@ -98,6 +102,15 @@ function LoadForm({ zones, subZones, ownZone, ownSubZone, onSaved }: { zones: st
     setter(list => [...list, ...compressed].slice(0, max));
   };
   const remove = (setter: typeof setTicket) => (i: number) => setter(list => { URL.revokeObjectURL(list[i].url); return list.filter((_, j) => j !== i); });
+  // Generator loads: look up the site of the Sytex form as soon as the code is complete.
+  const formCode = form.sytexForm.trim().toUpperCase(), [formSite, setFormSite] = useState<FormSite | null>(null);
+  useEffect(() => {
+    if (form.operation !== 'GENERADOR' || !FORM_CODE.test(formCode)) return;
+    let active = true;
+    call<{ site: FormSite['site'] }>(`/api/cargas/formulario?codigo=${encodeURIComponent(formCode)}`).then(r => { if (active) setFormSite({ code: formCode, site: r.site }); }).catch(() => { if (active) setFormSite({ code: formCode, site: null }); });
+    return () => { active = false; };
+  }, [form.operation, formCode]);
+  const lookup = formSite?.code === formCode ? formSite : null, needsSite = form.operation === 'GENERADOR' && !!lookup && !lookup.site;
   const fieldError = (key: string) => fields[key] ? <small style={{ color: '#b0443d' }}>{fields[key]}</small> : null;
 
   async function submit(e: React.FormEvent) {
@@ -105,25 +118,25 @@ function LoadForm({ zones, subZones, ownZone, ownSubZone, onSaved }: { zones: st
     if (!ticket.length) { setError(messages.TICKET_PHOTO_REQUIRED); return; }
     const data = {
       requestId, zone: form.zone, subZone: form.subZone, loadedAt: form.loadedAt, station: form.station, fuel: form.fuel, liters: Number(form.liters.replace(',', '.')),
-      operation: form.operation, siteCode: form.siteCode || null, siteName: form.siteName || null, vehiclePlate: form.operation === 'VEHICULO' ? form.vehiclePlate || null : null,
-      odometerKm: form.operation === 'VEHICULO' && form.odometerKm ? Number(form.odometerKm.replace(/\D/g, '')) : null, payment: form.payment,
-      ticketNumber: form.ticketNumber || null, sytexForm: form.sytexForm || null, notes: form.notes,
+      operation: form.operation, siteCode: needsSite ? form.siteCode || null : null, siteName: null, vehiclePlate: form.operation === 'VEHICULO' ? form.vehiclePlate || null : null,
+      odometerKm: form.operation === 'VEHICULO' && form.odometerKm ? Number(form.odometerKm.replace(/\D/g, '')) : null, payment: form.payment, paymentNote: form.payment === 'MENDEL' ? form.paymentNote : '',
+      ticketNumber: form.ticketNumber || null, sytexForm: form.operation === 'GENERADOR' ? formCode || null : null, notes: form.notes,
     };
     const body = new FormData();
     body.append('data', JSON.stringify(data));
     body.append('ticket', ticket[0].blob, 'ticket.jpg');
-    extras.forEach((p, i) => body.append('extra', p.blob, `foto-${i + 1}.jpg`));
     setBusy(true);
     try {
       await call('/api/cargas', { method: 'POST', body });
-      [...ticket, ...extras].forEach(p => URL.revokeObjectURL(p.url));
-      setTicket([]); setExtras([]); setForm(emptyForm(form.zone, form.subZone)); setRequestId(crypto.randomUUID());
+      ticket.forEach(p => URL.revokeObjectURL(p.url));
+      setTicket([]); setForm(emptyForm(form.zone, form.subZone)); setRequestId(crypto.randomUUID());
       setNotice('Carga enviada. Coordinación la va a revisar; podés seguirla en "Mis cargas".');
       window.scrollTo({ top: 0, behavior: 'smooth' });
       onSaved();
     } catch (err) {
       const apiError = err as ApiError; setError(apiError.message);
-      setFields(Object.fromEntries((apiError.fields ?? []).map(f => [f.path, f.message])));
+      setFields({ ...Object.fromEntries((apiError.fields ?? []).map(f => [f.path, f.message])), ...(apiError.message === messages.SITE_REQUIRED ? { siteCode: 'Escribí el código del sitio' } : {}) });
+      if (apiError.message === messages.SITE_REQUIRED) setFormSite({ code: formCode, site: null });
     } finally { setBusy(false); }
   }
 
@@ -131,6 +144,7 @@ function LoadForm({ zones, subZones, ownZone, ownSubZone, onSaved }: { zones: st
   return <form className={s.panel} onSubmit={submit}>
     {notice && <div className={s.notice} role="status"><CheckCircle2 size={14} /> {notice}</div>}
     {error && <div className={s.error} role="alert">{error}</div>}
+    <p className={s.hint}>Registra la carga: <b>{userName}</b></p>
     <h2>¿Para qué fue la carga?</h2>
     <div className={s.choice}>{ops.map(({ key, icon: Icon }) => <button type="button" key={key} aria-pressed={form.operation === key} onClick={() => setForm(f => ({ ...f, operation: key }))}><Icon size={20} />{fuelOperationLabels[key]}</button>)}</div>
     <h2 style={{ marginTop: 20 }}>Foto del ticket</h2>
@@ -138,26 +152,24 @@ function LoadForm({ zones, subZones, ownZone, ownSubZone, onSaved }: { zones: st
     <p className={s.hint}>Que se lea bien la estación, la fecha, los litros y el número de ticket.</p>
     <div className={s.grid} style={{ marginTop: 14 }}>
       {form.operation === 'GENERADOR' && <>
-        <label>Sitio <small>Código, por ejemplo ST078</small><input value={form.siteCode} onChange={set('siteCode')} required autoCapitalize="characters" />{fieldError('siteCode')}</label>
-        <label>Nombre del sitio <small>Opcional</small><input value={form.siteName} onChange={set('siteName')} /></label>
+        <label>Formulario Sytex del sitio <small>Donde vas a cargar, por ejemplo FO-26-123456</small><input value={form.sytexForm} onChange={set('sytexForm')} required autoCapitalize="characters" placeholder="FO-26-" />{fieldError('sytexForm')}
+          {lookup?.site && <small style={{ color: '#2f7a4a' }}>Sitio {lookup.site.siteCode}{lookup.site.siteName ? ` · ${lookup.site.siteName}` : ''}</small>}</label>
+        {needsSite && <label>Sitio <small>El formulario todavía no está en la app: escribí el código, por ejemplo ST078</small><input value={form.siteCode} onChange={set('siteCode')} required autoCapitalize="characters" />{fieldError('siteCode')}</label>}
       </>}
       {form.operation === 'VEHICULO' && <>
         <label>Patente de la unidad <small>AB123CD o ABC123</small><input value={form.vehiclePlate} onChange={set('vehiclePlate')} required autoCapitalize="characters" maxLength={10} />{fieldError('vehiclePlate')}</label>
         <label>Kilometraje de la unidad <small>Lo que marca el tablero al cargar</small><input value={form.odometerKm} onChange={set('odometerKm')} required inputMode="numeric" pattern="[0-9. ]*" />{fieldError('odometerKm')}</label>
       </>}
-      {form.operation === 'BIDON' && <label className={s.full}>Sitio de destino <small>Opcional, si ya sabés a qué sitio va</small><input value={form.siteCode} onChange={set('siteCode')} autoCapitalize="characters" /></label>}
       <label>Fecha y hora de la carga<input type="datetime-local" value={form.loadedAt} onChange={set('loadedAt')} required />{fieldError('loadedAt')}</label>
       <label>Litros<input value={form.liters} onChange={set('liters')} required inputMode="decimal" placeholder="100" />{fieldError('liters')}</label>
       <label>Combustible<select value={form.fuel} onChange={set('fuel')}>{FUEL_TYPES.map(f => <option key={f} value={f}>{fuelTypeLabels[f]}</option>)}</select></label>
       <label>Medio de pago<select value={form.payment} onChange={set('payment')}>{FUEL_PAYMENTS.map(p => <option key={p} value={p}>{fuelPaymentLabels[p]}</option>)}</select></label>
+      {form.payment === 'MENDEL' && <label className={s.full}>¿Por qué se cargó con Mendel? <small>Por ejemplo: no funcionaba YPF Ruta en la estación</small><textarea rows={2} value={form.paymentNote} onChange={set('paymentNote')} required maxLength={500} />{fieldError('paymentNote')}</label>}
       <label className={s.full}>Estación de servicio<input value={form.station} onChange={set('station')} required placeholder="YPF Machaca Güemes" />{fieldError('station')}</label>
       <label>N° de ticket <small>Evita cargas repetidas</small><input value={form.ticketNumber} onChange={set('ticketNumber')} />{fieldError('ticketNumber')}</label>
       <label>Zona<ZoneSelect zones={zones} value={form.zone} onChange={zone => setForm(f => ({ ...f, zone, subZone: '' }))} />{fieldError('zone')}</label>
       <SubZoneSelect subZones={subZones} zone={form.zone} value={form.subZone} onChange={subZone => setForm(f => ({ ...f, subZone }))} />
-      <label>Formulario Sytex <small>Opcional, FO-26-123456</small><input value={form.sytexForm} onChange={set('sytexForm')} autoCapitalize="characters" />{fieldError('sytexForm')}</label>
       <label className={s.full}>Observaciones <small>Opcional</small><textarea rows={2} value={form.notes} onChange={set('notes')} maxLength={1000} /></label>
-      <div className={s.full}><span className={s.hint}>Fotos adicionales (opcional): tablero, tanque, nivel antes y después.</span>
-        <PhotoPicker label="Foto adicional" photos={extras} max={4} onAdd={add(setExtras, 4)} onRemove={remove(setExtras)} /></div>
     </div>
     <div className={s.submitRow}><button className={s.primary} disabled={busy}><Send size={16} /> {busy ? 'Enviando…' : 'Enviar carga'}</button></div>
   </form>;
@@ -178,7 +190,7 @@ function LoadCard({ row, reviewer, mine, onChange }: { row: FuelReportRow; revie
     <div>
       <div className={s.cardHead}><div><strong>{row.liters.toLocaleString('es-AR')} L · {fuelOperationLabels[row.operation]}</strong><div className={s.hint}>{target}</div></div><span className={s.badge} data-status={row.status}>{fuelStatusLabels[row.status]}</span></div>
       <div className={s.facts}>
-        <span><b>{fmtDate(row.loadedAt)}</b></span><span>{row.station}</span><span>{fuelTypeLabels[row.fuel]}</span><span>{fuelPaymentLabels[row.payment]}</span>
+        <span><b>{fmtDate(row.loadedAt)}</b></span><span>{row.station}</span><span>{fuelTypeLabels[row.fuel]}</span><span>{fuelPaymentLabels[row.payment]}</span>{row.paymentNote && <span>Motivo Mendel: <b>{row.paymentNote}</b></span>}
         {row.ticketNumber && <span>Ticket <b>{row.ticketNumber}</b></span>}{row.sytexForm && <span><b>{row.sytexForm}</b></span>}<span>Zona <b>{row.zone}{row.subZone ? ` · ${row.subZone}` : ''}</b></span>
         {!mine && <span>Técnico <b>{row.reporter}</b></span>}
       </div>
@@ -274,7 +286,7 @@ export function FuelReports({ userName, role }: { userName: string; role: string
       {role === 'ADMIN' && <button aria-pressed={tab === 'tecnicos'} onClick={() => setTab('tecnicos')}>Cuentas de técnicos</button>}
     </nav>
     {error && <div className={s.error}>{error}</div>}
-    {tab === 'cargar' && <LoadForm key={`${data.ownZone}|${data.ownSubZone}`} zones={data.zones} subZones={data.subZones} ownZone={data.ownZone} ownSubZone={data.ownSubZone} onSaved={load} />}
+    {tab === 'cargar' && <LoadForm userName={userName} key={`${data.ownZone}|${data.ownSubZone}`} zones={data.zones} subZones={data.subZones} ownZone={data.ownZone} ownSubZone={data.ownSubZone} onSaved={load} />}
     {tab === 'mias' && <section className={s.cards}>{loading ? <p className={s.empty}>Cargando…</p> : data.rows.length ? data.rows.map(r => <LoadCard key={r.id} row={r} reviewer={false} mine onChange={load} />) : <p className={s.empty}>Todavía no registraste cargas.</p>}</section>}
     {tab === 'bandeja' && <>
       <section className={s.panel}><div className={s.filters}>
