@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { User } from '@/contracts';
+import { fuelLoadsFromAnswers, type StoredAnswer } from '@/server/services/site-control';
 import { fuelPhotoName, fuelReportInputSchema, fuelReviewSchema, monthFolder, ticketKey, normalizeSiteCode, type FuelReportInput, sytexFuelState, type FuelReportRow, type FuelStatus, type SytexFuelCheck } from '@/lib/fuel-reports';
 
 export class FuelReportError extends Error { constructor(public code: string, public status = 409) { super(code); } }
@@ -98,8 +99,19 @@ async function sytexChecks(db: FuelDb, forms: string[]) {
     SELECT i.formulario AS form, COALESCE(SUM(CASE WHEN i.description ~* 'gas ?oil' THEN i.quantity ELSE 0 END),0)::text AS liters
     FROM sytex_supply_import_items i JOIN sytex_supply_imports m ON m.id=i.import_id JOIN latest l ON l.formulario=i.formulario AND l.at=m.imported_at
     GROUP BY i.formulario`, [codes]);
+  // Tank-load answers of the form (the same ones Control de cargas counts); they win over the supply declaration so nothing is counted twice.
+  const answers = await db.query<StoredAnswer>(`WITH latest AS (
+      SELECT a.form_code, MAX(m.imported_at) AS at FROM sytex_site_answers a JOIN sytex_supply_imports m ON m.id=a.import_id
+      WHERE a.form_code = ANY($1::text[]) GROUP BY a.form_code)
+    SELECT a.form_code AS "formCode", a.site_code AS "siteCode", a.site_name AS "siteName", a.topic, a.grupo AS "groupName", a.indice AS position,
+      a.pregunta AS question, a.respuesta AS answer, a.reported_at AS "reportedAt"
+    FROM sytex_site_answers a JOIN sytex_supply_imports m ON m.id=a.import_id JOIN latest l ON l.form_code=a.form_code AND l.at=m.imported_at`, [codes]);
+  const tankLiters = new Map<string, number>();
+  for (const load of fuelLoadsFromAnswers(answers)) tankLiters.set(load.formCode, (tankLiters.get(load.formCode) ?? 0) + (load.liters ?? 0));
+  const knownForms = new Set([...declared.map(r => r.form), ...answers.map(a => a.formCode)]);
   const sums = new Map(reported.map(r => [r.form, Number(r.liters)]));
-  const declaredBy = new Map(declared.map(r => [r.form, Number(r.liters)]));
+  const declaredBy = new Map<string, number>();
+  for (const code of knownForms) declaredBy.set(code, tankLiters.get(code) || Number(declared.find(r => r.form === code)?.liters ?? 0));
   for (const code of codes) {
     const dec = declaredBy.get(code) ?? null, rep = sums.get(code) ?? 0;
     result.set(code, { state: sytexFuelState(dec, rep), declared: dec, reported: rep });
