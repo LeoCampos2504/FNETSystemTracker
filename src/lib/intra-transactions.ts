@@ -2,6 +2,7 @@ import type { IntraTransaction } from '@/contracts/intra-transactions';
 import type { Material, SiteFuelLoad } from '@/contracts/operations';
 import { fold, siteCodeKey, zoneCode } from './filters';
 import { milli } from './intra-stock';
+import { hasCatalogFamily, isOutsourced, materialFamilies, sameMaterial } from './supply-family';
 
 export function sytexFormLink(value: string) {
   try {
@@ -27,14 +28,16 @@ export function fuelProduct(value: string) {
   return null;
 }
 
-type Source = { id: string; formCode: string; link: string | null; site: string; project: string; product: string; duplicate?: boolean };
+type Source = { id: string; formCode: string; link: string | null; site: string; project: string; product: string; duplicate?: boolean; family?: string; quantity?: number | null };
 
 export function matchIntraTransactions(rows: IntraTransaction[], fuel: SiteFuelLoad[], materials: Material[]) {
+  const families = materialFamilies(materials);
   const candidates: Source[] = [
     ...fuel.map(load => ({ id: load.id, formCode: load.formCode, link: load.link, site: load.siteCode, project: load.project, product: load.fuel ?? '', duplicate: load.possibleDuplicate })),
     ...materials.flatMap(item => {
       const project = item.review?.project || (item.projects.length === 1 ? item.projects[0] : '');
-      return [{ id: item.key, formCode: item.formulario, link: item.link ?? null, site: item.siteCode, project, product: item.description }];
+      return [{ id: item.key, formCode: item.formulario, link: item.link ?? null, site: item.siteCode, project, product: item.description,
+        family: families.get(item.key), quantity: item.quantity === null || !Number.isFinite(Number(item.quantity)) ? null : milli(Number(item.quantity)) }];
     }),
   ];
   const byForm = new Map<string, Source[]>();
@@ -50,17 +53,32 @@ export function matchIntraTransactions(rows: IntraTransaction[], fuel: SiteFuelL
   const ambiguous: number[] = [];
   const reviewSources = new Set<string>();
   const formEvidence: Record<number, string[]> = {};
-  for (const row of rows) {
+  const groupOf = (row: IntraTransaction) => {
     const form = row.link && sytexFormLink(row.link);
-    if (!form) continue;
-    const group = byForm.get(JSON.stringify([form.id, siteCodeKey(row.site), row.operation])) ?? [];
+    return form ? byForm.get(JSON.stringify([form.id, siteCodeKey(row.site), row.operation])) ?? [] : null;
+  };
+  const outsourced: IntraTransaction[] = [];
+  const filled = new Set<string>();
+  for (const row of rows) {
+    const group = groupOf(row);
+    if (!group) continue;
     const fuelKind = fuelProduct(row.product);
+    if (!fuelKind && isOutsourced(row.product)) { outsourced.push(row); continue; }
     const uncertainFuel = fuelKind ? group.filter(candidate => !candidate.product.trim()) : [];
-    const matching = group.filter(candidate => {
-      if (!fuelKind) return fold(row.product) === fold(candidate.product);
+    let matching = group.filter(candidate => {
+      if (!fuelKind) return candidate.family !== undefined && sameMaterial(row.product, candidate.family, true);
       const other = fuelProduct(candidate.product);
       return other?.family === fuelKind.family && (!fuelKind.grade || !other.grade || other.grade === fuelKind.grade);
     });
+    // Two materials of the same family in one form (black and red cable): the quantity decides.
+    // Identical lines (two oil filters of 1) take one download each, in order.
+    if (!fuelKind && matching.length > 1) {
+      const exact = matching.filter(candidate => candidate.quantity === milli(row.used));
+      const free = exact.filter(candidate => !filled.has(candidate.id));
+      if (exact.length === 1) matching = exact;
+      else if (exact.length > 1 && free.length && !row.duplicate) matching = [free[0]];
+    }
+    if (!fuelKind && matching.length === 1 && matching[0].quantity === milli(row.used)) filled.add(matching[0].id);
     if (matching.length > 1 || matching[0]?.duplicate || row.duplicate || uncertainFuel.length) {
       ambiguous.push(row.row);
       const ids = [...new Set([...matching, ...uncertainFuel].map(candidate => candidate.id))];
@@ -70,6 +88,17 @@ export function matchIntraTransactions(rows: IntraTransaction[], fuel: SiteFuelL
       if (fuelKind && ids.length) formEvidence[row.row] = ids;
     }
     else if (matching.length === 1) links[row.row] = { id: matching[0].id, formCode: matching[0].formCode };
+  }
+  // "Tercerizados" names no material: within the same form it is the one material the quantity
+  // explains, preferring what the Intra catalog has no product for (a chemical toilet, a service).
+  // Otherwise nothing is linked and the screen proposes it for confirmation.
+  const taken = new Set(Object.values(links).map(link => link.id));
+  for (const row of outsourced) {
+    if (row.duplicate) continue;
+    const open = (groupOf(row) ?? []).filter(candidate => candidate.family !== undefined && !taken.has(candidate.id) && candidate.quantity === milli(row.used));
+    const uncatalogued = open.filter(candidate => !hasCatalogFamily(candidate.product));
+    const chosen = open.length === 1 ? open : uncatalogued.length === 1 ? uncatalogued : [];
+    if (chosen.length === 1) { links[row.row] = { id: chosen[0].id, formCode: chosen[0].formCode }; taken.add(chosen[0].id); }
   }
   return { links, ambiguous, formEvidence, reviewSources: [...reviewSources] };
 }

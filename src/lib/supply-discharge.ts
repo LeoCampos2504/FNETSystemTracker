@@ -3,6 +3,7 @@ import type { Material } from '@/contracts/operations';
 import { fold, siteCodeKey, zoneCode } from './filters';
 import { milli } from './intra-stock';
 import { materialProject } from './supply-review';
+import { hasCatalogFamily, isOutsourced, materialFamilies, materialFamily, sameMaterial } from './supply-family';
 
 /** Where an insumo stands against the Intra transaction listing, as the control screen shows it. */
 export type SupplyDischargeStatus = 'undefined' | 'included' | 'downloaded' | 'manual' | 'partial' | 'suggested' | 'review' | 'pending' | 'unknown';
@@ -65,19 +66,23 @@ export function supplyDischarge(item: Material, moves: IntraTransaction[], sugge
  * They are only suggestions: they never count as a confirmed download.
  */
 export function suggestedMoves(rows: IntraTransaction[], linked: Set<number>, items: Material[]) {
-  const candidates = new Map<string, Material[]>();
+  const families = materialFamilies(items);
+  const bySite = new Map<string, Material[]>();
   for (const item of items) {
     const project = materialProject(item);
     if (!project || !item.siteCode) continue;
-    const key = JSON.stringify([siteCodeKey(item.siteCode), zoneCode(project), fold(item.description)]);
-    candidates.set(key, [...candidates.get(key) ?? [], item]);
+    const key = JSON.stringify([siteCodeKey(item.siteCode), zoneCode(project)]);
+    bySite.set(key, [...bySite.get(key) ?? [], item]);
   }
   const result = new Map<string, IntraTransaction[]>();
   for (const row of rows) {
     if (linked.has(row.row) || !row.site) continue;
-    for (const item of candidates.get(JSON.stringify([siteCodeKey(row.site), row.operation.trim().toUpperCase(), fold(row.product)])) ?? []) {
-      result.set(item.key, [...result.get(item.key) ?? [], row]);
-    }
+    const here = bySite.get(JSON.stringify([siteCodeKey(row.site), row.operation.trim().toUpperCase()])) ?? [];
+    // "Tercerizados": any material of the site the Intra catalog has no product for, with that quantity.
+    const found = isOutsourced(row.product)
+      ? here.filter(item => !hasCatalogFamily(item.description) && item.quantity !== null && milli(Number(item.quantity)) === milli(row.used))
+      : here.filter(item => sameMaterial(row.product, families.get(item.key)!, false));
+    for (const item of found) result.set(item.key, [...result.get(item.key) ?? [], row]);
   }
   return result;
 }
@@ -89,9 +94,10 @@ export type StockCandidate = { item: Material; status: SupplyDischargeStatus };
  * same zone and material, oldest first.
  */
 export function stockCandidates(row: Pick<IntraTransaction, 'product' | 'operation'>, items: Material[], status: (item: Material) => SupplyDischargeStatus): StockCandidate[] {
-  const product = fold(row.product), zone = row.operation.trim().toUpperCase();
+  const zone = row.operation.trim().toUpperCase(), outsourced = isOutsourced(row.product);
   return items
-    .filter(item => fold(item.description) === product && materialProject(item) && zoneCode(materialProject(item)) === zone)
+    .filter(item => materialProject(item) && zoneCode(materialProject(item)) === zone
+      && (outsourced ? !hasCatalogFamily(item.description) : sameMaterial(row.product, materialFamily(item.description), false)))
     .map(item => ({ item, status: status(item) }))
     .filter(({ status }) => status === 'pending' || status === 'unknown' || status === 'undefined' || status === 'suggested' || status === 'partial')
     .sort((a, b) => (a.item.editedAt ?? a.item.syncedAt).localeCompare(b.item.editedAt ?? b.item.syncedAt));

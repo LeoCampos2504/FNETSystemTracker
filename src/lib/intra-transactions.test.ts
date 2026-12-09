@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { IntraTransaction } from '@/contracts/intra-transactions';
-import type { SiteFuelLoad } from '@/contracts/operations';
+import type { Material, SiteFuelLoad } from '@/contracts/operations';
 import { invoiceBalances, matchIntraTransactions, sytexFormLink, transactionInvoiceKey } from './intra-transactions';
 
 const formId = '00000000-0000-4000-8000-000000000001';
@@ -44,5 +44,34 @@ describe('Intra transaction reconciliation', () => {
     expect(matchIntraTransactions([row], [load, { ...load, id: 'other' }], [])).toMatchObject({ links: {}, ambiguous: [2], reviewSources: ['load', 'other'] });
     expect(matchIntraTransactions([{ ...row, duplicate: true }], [load], []).links).toEqual({});
     expect(sytexFormLink('https://claro.sytex.io.ejemplo.invalid/d/f/' + formId)).toBeNull();
+  });
+});
+
+describe('Intra material reconciliation', () => {
+  const sytexLink = 'https://claro.sytex.io/d/f/' + formId;
+  const material = (key: string, description: string, quantity: string | null = '1'): Material => ({
+    key, formulario: 'FO-26-715771', group: '[#1] Insumo', index: '1', description, quantity, siteCode: 'BA00172', siteName: 'Trenque Lauquen',
+    technician: 'Ana', image: null, imageDeclared: false, projects: ['BAS - MPC'], source: 'Sytex', syncedAt: '2026-11-27T00:00:00.000Z', hash: 'h',
+    link: sytexLink, review: null, files: [], changed: false, missing: true, difference: null,
+  });
+  const move = (product: string, used = 1, rowNumber = 2): IntraTransaction => ({ ...row, row: rowNumber, product, used, billed: 10, fuel: false,
+    scope: 'BLAP - BAS - TRENQUE LAUQUEN', operation: 'BAS', site: 'BA00172', cell: 'BA00172', invoice: '0004-00001277' });
+
+  it('links catalog products to the names technicians write in Sytex', () => {
+    const result = matchIntraTransactions([move('Bateria 12v 110 Amp')], [], [material('bat', 'Batería 110 moura')]);
+    expect(result.links[2]?.id).toBe('bat');
+  });
+
+  it('uses the quantity when two materials of the form share a family', () => {
+    const items = [material('red', 'Cable rojo de 4mm', '2'), material('black', 'Cable negro 4mm', '3')];
+    expect(matchIntraTransactions([move('Cable unipolar', 3)], [], items).links[2]?.id).toBe('black');
+    expect(matchIntraTransactions([move('Cable unipolar', 5)], [], items)).toMatchObject({ links: {}, ambiguous: [2] });
+  });
+
+  it('assigns "Tercerizados" to the one material of the form the catalog lacks', () => {
+    const items = [material('wc', 'Baño químico'), material('bat', 'Batería 110 moura'), material('ins', 'Insecticida', '2')];
+    expect(matchIntraTransactions([move('Tercerizados')], [], items).links[2]?.id).toBe('wc');
+    const twoServices = [...items, material('other', 'Desmalezado')];
+    expect(matchIntraTransactions([move('Tercerizados')], [], twoServices)).toMatchObject({ links: {}, ambiguous: [] });
   });
 });
