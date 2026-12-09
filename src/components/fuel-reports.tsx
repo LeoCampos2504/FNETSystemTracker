@@ -2,7 +2,7 @@
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Camera, CheckCircle2, Fuel, ImagePlus, LogOut, RefreshCw, Send, Truck, UserPlus, X, Zap, Package } from 'lucide-react';
-import { FUEL_PAYMENTS, FUEL_TYPES, fuelOperationLabels, fuelPaymentLabels, fuelStatusLabels, fuelTypeLabels, type FuelReportRow, type FuelStatus, type SiteFuelBalance } from '@/lib/fuel-reports';
+import { FUEL_PAYMENTS, FUEL_TYPES, fuelOperationLabels, fuelPaymentLabels, fuelStatusLabels, fuelTypeLabels, type FuelReportRow, type FuelStatus, type SiteFuelBalance, FUEL_REMAINDER_DAYS, FUEL_REMAINDER_TOLERANCE } from '@/lib/fuel-reports';
 import { DateRangeFilter, useDateRange } from './screen-filters';
 import s from './fuel-reports.module.css';
 
@@ -195,6 +195,7 @@ function LoadCard({ row, reviewer, mine, onChange }: { row: FuelReportRow; revie
         {!mine && <span>Técnico <b>{row.reporter}</b></span>}
       </div>
       {row.sytexCheck && <span className={s.badge} data-tone={row.sytexCheck.state === 'COINCIDE' ? 'ok' : undefined} title="Informativo: puede haber sobrante de una carga anterior, carga al BIM o dos cargas para un mismo formulario">{row.sytexCheck.state === 'COINCIDE' ? `Sytex declara ${row.sytexCheck.declared} L: coincide` : row.sytexCheck.state === 'DIFIERE' ? `Sytex declara ${row.sytexCheck.declared} L en este formulario (cargas registradas: ${row.sytexCheck.reported} L)` : 'Sytex todavía no tiene los insumos de este formulario'}</span>}
+      {row.remaining && row.remaining.liters > FUEL_REMAINDER_TOLERANCE && <span className={s.badge} data-tone={row.remaining.overdue ? 'alert' : undefined} title="Sytex no declara que se haya usado todo el combustible de esta carga: quedó en el sitio, en un BIM o se usó en otro lado">{row.remaining.overdue ? 'Quedan ' + row.remaining.liters.toLocaleString('es-AR') + ' L de esta carga sin declarar en Sytex' : 'Por declarar: ' + row.remaining.liters.toLocaleString('es-AR') + ' L (carga reciente)'}</span>}
       {row.kmWarning && <span className={s.badge} data-tone="alert">Kilometraje menor o igual a la carga anterior ({row.previousKm?.toLocaleString('es-AR')} km)</span>}
       {row.notes && <p className={s.hint}>{row.notes}</p>}
       {row.reviewComment && <div className={s.comment}>{row.reviewedBy ? `${row.reviewedBy}: ` : ''}{row.reviewComment}</div>}
@@ -256,15 +257,16 @@ function TechnicianAccounts({ zones, subZones }: { zones: string[]; subZones: Su
 
 type ListResponse = { rows: FuelReportRow[]; canReview: boolean; zones: string[]; subZones: SubZones; ownZone: string; ownSubZone: string; balances?: SiteFuelBalance[] };
 
-/** Litres loaded per site vs what Sytex declares: a leftover (positive) or a shortfall (negative), for the filtered period. */
+/** Sites with fuel from a load that Sytex does not declare as used: left over, kept in a BIM or used somewhere else. */
 function SiteBalances({ balances }: { balances: SiteFuelBalance[] }) {
-  if (!balances.length) return null;
   const fmt = (n: number) => n.toLocaleString('es-AR', { maximumFractionDigits: 2 });
-  return <details className={s.balances}>
-    <summary>Saldo por sitio ({balances.length})</summary>
-    <p className={s.hint}>Cargas de generador del período contra el gasoil que declara Sytex en esos sitios. Positivo: sobró combustible en el sitio; negativo: se usó más de lo que se cargó (stock anterior o BIM). Es una guía, no un error.</p>
-    <table><thead><tr><th>Sitio</th><th>Cargas</th><th>Cargado (L)</th><th>Sytex declara (L)</th><th>Saldo (L)</th></tr></thead>
-      <tbody>{balances.map(b => <tr key={b.siteCode}><td>{b.siteCode}{b.siteName ? ` · ${b.siteName}` : ''}</td><td>{b.loads}</td><td>{fmt(b.loaded)}</td><td>{fmt(b.declared)}</td><td><b>{b.balance > 0 ? '+' : ''}{fmt(b.balance)}</b></td></tr>)}</tbody></table>
+  const pending = balances.filter(b => b.balance > FUEL_REMAINDER_TOLERANCE), overdue = balances.filter(b => b.leftover);
+  if (!pending.length) return null;
+  return <details className={s.balances} open={overdue.length > 0}>
+    <summary>{overdue.length ? <span style={{ color: '#b24b42' }}>Combustible de cargas sin declarar en {overdue.length} {overdue.length === 1 ? 'sitio' : 'sitios'}</span> : 'Combustible por declarar (cargas recientes)'}</summary>
+    <p className={s.hint}>De cada carga se descuenta el gasoil que Sytex declara usado en el sitio (la carga más vieja primero). Lo que queda se pudo usar en otro lado, quedó en el sitio o en un BIM: conviene preguntarle al técnico. Es rojo si la carga tiene más de {FUEL_REMAINDER_DAYS} días.</p>
+    <table><thead><tr><th>Sitio</th><th>Desde</th><th>Cargas</th><th>Cargado (L)</th><th>Sytex declara (L)</th><th>Queda (L)</th></tr></thead>
+      <tbody>{pending.map(x => <tr key={x.siteCode} style={x.leftover ? { background: '#fff4f2' } : undefined}><td>{x.siteCode}{x.siteName ? ' · ' + x.siteName : ''}</td><td>{x.since}</td><td>{x.loads}</td><td>{fmt(x.loaded)}</td><td>{fmt(x.declared)}</td><td><b style={x.leftover ? { color: '#b24b42' } : undefined}>{fmt(x.balance)}</b></td></tr>)}</tbody></table>
   </details>;
 }
 export function FuelReports({ userName, role }: { userName: string; role: string }) {

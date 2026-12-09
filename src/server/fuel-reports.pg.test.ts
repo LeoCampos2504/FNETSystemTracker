@@ -42,8 +42,8 @@ beforeEach(async () => {
     INSERT INTO sytex_supply_import_items VALUES (1,'FO-26-200002','Gas oil',50),(2,'FO-26-200002','Gas oil',100),(2,'FO-26-200002','Filtro',2),(2,'FO-26-300003','Filtro',1);
     CREATE TABLE sytex_site_answers(import_id INT, form_code TEXT, site_code TEXT, site_name TEXT DEFAULT '', topic TEXT DEFAULT '', grupo TEXT DEFAULT '', indice TEXT DEFAULT '', pregunta TEXT DEFAULT '', respuesta TEXT DEFAULT '', reported_at TEXT DEFAULT '');
     INSERT INTO sytex_site_answers(import_id,form_code,site_code) VALUES (2,'FO-26-300003','ST00012');
-    INSERT INTO sytex_site_answers(import_id,form_code,site_code,topic,grupo,indice,pregunta,respuesta) VALUES (2,'FO-26-400004','ST00444','COMBUSTIBLE','Tanque','1','CANTIDAD DE LITROS DE COMBUSTIBLE CARGADOS','100');
-    INSERT INTO sytex_site_answers(import_id,form_code,site_code,topic,grupo,indice,pregunta,respuesta) VALUES (2,'FO-26-400005','ST0444','COMBUSTIBLE','Tanque','1','CANTIDAD DE LITROS DE COMBUSTIBLE CARGADOS','50');`);
+    INSERT INTO sytex_site_answers(import_id,form_code,site_code,topic,grupo,indice,pregunta,respuesta,reported_at) VALUES (2,'FO-26-400004','ST00444','COMBUSTIBLE','Tanque','1','CANTIDAD DE LITROS DE COMBUSTIBLE CARGADOS','100','2026-12-07T10:00:00');
+    INSERT INTO sytex_site_answers(import_id,form_code,site_code,topic,grupo,indice,pregunta,respuesta,reported_at) VALUES (2,'FO-26-400005','ST0444','COMBUSTIBLE','Tanque','1','CANTIDAD DE LITROS DE COMBUSTIBLE CARGADOS','50','2026-12-08T10:00:00');`);
   for (const u of [admin, coord, tech, other, ctic]) await pg.query('INSERT INTO app_users(id,email,name,role) VALUES($1,$2,$3,$4)', [u.id, `${u.id}@x.test`, u.name, u.role]);
   await pg.query('INSERT INTO ops_ctic_users VALUES($1)', [ctic.id]);
   await pg.exec(readFileSync(new URL('../../prisma/migrations/20261209_add_fuel_reports/migration.sql', import.meta.url), 'utf8'));
@@ -92,12 +92,19 @@ it('compares each generator load with the gas oil the latest Sytex import declar
   expect(byTicket['34']).toEqual({ state: 'COINCIDE', declared: 100, reported: 100 });
 });
 
-it('balances, per site, the litres loaded against the gas oil Sytex declares', async () => {
+it('shows what is left of each load after the gas oil Sytex declares used, oldest load first', async () => {
   await create(tech, { siteCode: null, sytexForm: 'FO-26-400004', ticketNumber: '41' }, jpeg(41));
-  const { balances } = await listFuelReports(db, admin) as unknown as { balances: { siteCode: string; loads: number; loaded: number; declared: number; balance: number }[] };
-  // ST444 was loaded once (100 L, ticket 34) and Sytex declares 100 L + 50 L in two forms: the 50 L came from leftover stock.
-  expect(balances.find(b => b.siteCode === 'ST444')).toMatchObject({ loads: 1, loaded: 100, declared: 150, balance: -50 });
-  expect(balances[0].siteCode).toBe(balances.reduce((a, b) => Math.abs(b.balance) > Math.abs(a.balance) ? b : a).siteCode);
+  await create(tech, { siteCode: 'ST9', sytexForm: 'FO-26-777777', ticketNumber: '42' }, jpeg(42));
+  type Listed = { rows: { ticketNumber: string; remaining: { liters: number; overdue: boolean } | null }[]; balances: { siteCode: string; loaded: number; declared: number; balance: number; leftover: boolean }[] };
+  const recent = await listFuelReports(db, admin, {}, new Date('2026-12-08T12:00:00Z')) as unknown as Listed;
+  // ST444: one load of 100 L and Sytex declares 150 L (50 L came from older stock): nothing is left of the load.
+  expect(recent.rows.find(r => r.ticketNumber === '41')!.remaining).toEqual({ liters: 0, overdue: false });
+  expect(recent.balances.find(b => b.siteCode === 'ST009')).toMatchObject({ loaded: 100, declared: 0, balance: 100, leftover: false });
+  // ST9: 100 L and no form declares any use. Recent, it only waits for its form; weeks later it is flagged.
+  expect(recent.rows.find(r => r.ticketNumber === '42')!.remaining).toEqual({ liters: 100, overdue: false });
+  const late = await listFuelReports(db, admin, {}, new Date('2026-12-20T12:00:00Z')) as unknown as Listed;
+  expect(late.rows.find(r => r.ticketNumber === '42')!.remaining).toEqual({ liters: 100, overdue: true });
+  expect(late.balances[0]).toMatchObject({ siteCode: 'ST009', leftover: true });
   expect((await listFuelReports(db, tech) as unknown as { balances?: unknown }).balances).toBeUndefined();
 });
 

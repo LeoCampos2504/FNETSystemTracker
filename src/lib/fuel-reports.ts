@@ -85,8 +85,13 @@ export function sytexFuelState(declared: number | null, reported: number): Sytex
   return Math.abs(declared - reported) <= SYTEX_LITERS_TOLERANCE ? 'COINCIDE' : 'DIFIERE';
 }
 
-/** Per site: litres loaded in generator loads vs gas oil Sytex declares for the same period. Positive = fuel left over at the site. */
-export type SiteFuelBalance = { siteCode: string; siteName: string | null; loads: number; loaded: number; declared: number; balance: number };
+/** Remainder of a generator load after the gas oil Sytex declares used; overdue when it is older than FUEL_REMAINDER_DAYS. */
+export type FuelRemainder = { liters: number; overdue: boolean };
+/** Litres left over per site (sum of the remainders of its loads). */
+export type SiteFuelBalance = { siteCode: string; siteName: string | null; loads: number; loaded: number; declared: number; balance: number; since: string; leftover: boolean };
+/** Litres tolerated before a remainder counts, and days a load may wait for its form to be filled. */
+export const FUEL_REMAINDER_TOLERANCE = 5;
+export const FUEL_REMAINDER_DAYS = 7;
 
 export type FuelReportRow = {
   id: string; version: number; status: FuelStatus; zone: string; subZone: string; loadedAt: string; station: string;
@@ -99,6 +104,8 @@ export type FuelReportRow = {
   previousKm: number | null; kmWarning: boolean;
   /** Generator loads: what the Sytex form declares as gas oil vs the litres reported for that form. */
   sytexCheck: SytexFuelCheck | null;
+  /** Generator loads, reviewers only: what is left of this load after the declared use. */
+  remaining: FuelRemainder | null;
 };
 
 const MONTHS = ['ENERO', 'FEBRERO', 'MARZO', 'ABRIL', 'MAYO', 'JUNIO', 'JULIO', 'AGOSTO', 'SEPTIEMBRE', 'OCTUBRE', 'NOVIEMBRE', 'DICIEMBRE'];
