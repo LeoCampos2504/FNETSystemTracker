@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { User } from '@/contracts';
-import { fuelPhotoName, fuelReportInputSchema, fuelReviewSchema, monthFolder, ticketKey, normalizeSiteCode, type FuelReportInput, type FuelReportRow, type FuelStatus } from '@/lib/fuel-reports';
+import { fuelPhotoName, fuelReportInputSchema, fuelReviewSchema, monthFolder, ticketKey, normalizeSiteCode, type FuelReportInput, sytexFuelState, type FuelReportRow, type FuelStatus, type SytexFuelCheck } from '@/lib/fuel-reports';
 
 export class FuelReportError extends Error { constructor(public code: string, public status = 409) { super(code); } }
 export type FuelDb = { query<T>(sql: string, values?: unknown[]): Promise<T[]> };
@@ -71,7 +71,7 @@ function toRow(r: ReportDbRow, files: { id: string; report_id: string; kind: 'TI
     id: r.id, version: r.version, status: r.status, zone: r.zone, subZone: r.sub_zone, loadedAt: localStamp(r.loaded_at), station: r.station, fuel: r.fuel, liters: Number(r.liters),
     operation: r.operation, siteCode: r.site_code, siteName: r.site_name, vehiclePlate: r.vehicle_plate, odometerKm: r.odometer_km, payment: r.payment, paymentNote: r.payment_note,
     ticketNumber: r.ticket_number, sytexForm: r.sytex_form, notes: r.notes, reviewComment: r.review_comment, reviewedBy: r.reviewer_name, reviewedAt: iso(r.reviewed_at),
-    reporter: r.reporter_name, reporterId: r.reporter_id, createdAt: iso(r.created_at)!, previousKm: r.previous_km, kmWarning,
+    reporter: r.reporter_name, reporterId: r.reporter_id, createdAt: iso(r.created_at)!, previousKm: r.previous_km, kmWarning, sytexCheck: null,
     files: files.filter(f => f.report_id === r.id).map(f => ({ id: f.id, kind: f.kind, fileName: f.file_name })),
   };
 }
@@ -81,7 +81,30 @@ async function loadRows(db: FuelDb, where: string, values: unknown[], limit = 50
   if (!rows.length) return [];
   const files = await db.query<{ id: string; report_id: string; kind: 'TICKET' | 'EXTRA'; file_name: string }>(
     'SELECT id,report_id,kind,file_name FROM fnet_fuel_report_files WHERE report_id = ANY($1::uuid[]) ORDER BY position', [rows.map(r => r.id)]);
-  return rows.map(r => toRow(r, files));
+  const checks = await sytexChecks(db, rows.map(r => r.sytex_form).filter((c): c is string => !!c));
+  return rows.map(r => ({ ...toRow(r, files), sytexCheck: r.sytex_form ? checks.get(r.sytex_form) ?? null : null }));
+}
+
+/** Gas oil declared in the latest Sytex import for each form, against the litres reported in this module (annulled excluded). */
+async function sytexChecks(db: FuelDb, forms: string[]) {
+  const result = new Map<string, SytexFuelCheck>();
+  if (!forms.length) return result;
+  const codes = [...new Set(forms)];
+  const reported = await db.query<{ form: string; liters: string }>(`SELECT sytex_form AS form, SUM(liters)::text AS liters FROM fnet_fuel_reports
+    WHERE sytex_form = ANY($1::text[]) AND status<>'ANULADA' GROUP BY sytex_form`, [codes]);
+  const declared = await db.query<{ form: string; liters: string }>(`WITH latest AS (
+      SELECT i.formulario, MAX(m.imported_at) AS at FROM sytex_supply_import_items i JOIN sytex_supply_imports m ON m.id=i.import_id
+      WHERE i.formulario = ANY($1::text[]) GROUP BY i.formulario)
+    SELECT i.formulario AS form, COALESCE(SUM(CASE WHEN i.description ~* 'gas ?oil' THEN i.quantity ELSE 0 END),0)::text AS liters
+    FROM sytex_supply_import_items i JOIN sytex_supply_imports m ON m.id=i.import_id JOIN latest l ON l.formulario=i.formulario AND l.at=m.imported_at
+    GROUP BY i.formulario`, [codes]);
+  const sums = new Map(reported.map(r => [r.form, Number(r.liters)]));
+  const declaredBy = new Map(declared.map(r => [r.form, Number(r.liters)]));
+  for (const code of codes) {
+    const dec = declaredBy.get(code) ?? null, rep = sums.get(code) ?? 0;
+    result.set(code, { state: sytexFuelState(dec, rep), declared: dec, reported: rep });
+  }
+  return result;
 }
 
 /** Site of a Sytex form, from the synced form contexts or site answers; null when the form is not synced yet. */

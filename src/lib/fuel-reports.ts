@@ -77,6 +77,14 @@ export const fuelTechnicianSchema = z.discriminatedUnion('action', [
 ]);
 
 export type FuelReportFile = { id: string; kind: 'TICKET' | 'EXTRA'; fileName: string };
+/** Litres tolerated between Sytex and the ticket (the ticket rounds, Sytex is typed by hand). */
+export const SYTEX_LITERS_TOLERANCE = 1;
+export type SytexFuelCheck = { state: 'COINCIDE' | 'DIFIERE' | 'SIN_DATOS'; declared: number | null; reported: number };
+export function sytexFuelState(declared: number | null, reported: number): SytexFuelCheck['state'] {
+  if (declared === null) return 'SIN_DATOS';
+  return Math.abs(declared - reported) <= SYTEX_LITERS_TOLERANCE ? 'COINCIDE' : 'DIFIERE';
+}
+
 export type FuelReportRow = {
   id: string; version: number; status: FuelStatus; zone: string; subZone: string; loadedAt: string; station: string;
   fuel: typeof FUEL_TYPES[number]; liters: number; operation: typeof FUEL_OPERATIONS[number];
@@ -86,6 +94,8 @@ export type FuelReportRow = {
   reporter: string; reporterId: string; createdAt: string; files: FuelReportFile[];
   /** Odometer lower than (or equal to) the previous load of the same plate. */
   previousKm: number | null; kmWarning: boolean;
+  /** Generator loads: what the Sytex form declares as gas oil vs the litres reported for that form. */
+  sytexCheck: SytexFuelCheck | null;
 };
 
 const MONTHS = ['ENERO', 'FEBRERO', 'MARZO', 'ABRIL', 'MAYO', 'JUNIO', 'JULIO', 'AGOSTO', 'SEPTIEMBRE', 'OCTUBRE', 'NOVIEMBRE', 'DICIEMBRE'];

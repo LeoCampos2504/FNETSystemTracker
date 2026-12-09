@@ -194,6 +194,7 @@ function LoadCard({ row, reviewer, mine, onChange }: { row: FuelReportRow; revie
         {row.ticketNumber && <span>Ticket <b>{row.ticketNumber}</b></span>}{row.sytexForm && <span><b>{row.sytexForm}</b></span>}<span>Zona <b>{row.zone}{row.subZone ? ` · ${row.subZone}` : ''}</b></span>
         {!mine && <span>Técnico <b>{row.reporter}</b></span>}
       </div>
+      {row.sytexCheck && <span className={s.badge} data-tone={row.sytexCheck.state === 'COINCIDE' ? 'ok' : row.sytexCheck.state === 'DIFIERE' ? 'alert' : undefined}>{row.sytexCheck.state === 'COINCIDE' ? `Sytex declara ${row.sytexCheck.declared} L: coincide` : row.sytexCheck.state === 'DIFIERE' ? `Sytex declara ${row.sytexCheck.declared} L y se cargaron ${row.sytexCheck.reported} L` : 'Sytex todavía no tiene los insumos de este formulario'}</span>}
       {row.kmWarning && <span className={s.badge} data-tone="alert">Kilometraje menor o igual a la carga anterior ({row.previousKm?.toLocaleString('es-AR')} km)</span>}
       {row.notes && <p className={s.hint}>{row.notes}</p>}
       {row.reviewComment && <div className={s.comment}>{row.reviewedBy ? `${row.reviewedBy}: ` : ''}{row.reviewComment}</div>}

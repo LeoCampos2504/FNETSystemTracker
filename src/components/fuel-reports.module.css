@@ -57,6 +57,7 @@
 .badge[data-status="OBSERVADA"] { background:#ffedeb; color:#b24b42; }
 .badge[data-status="ANULADA"] { background:#eef0f3; color:#7d8796; text-decoration:line-through; }
 .badge[data-tone="alert"] { background:#ffedeb; color:#b24b42; }
+.badge[data-tone="ok"] { background:#e6f4ea; color:#2f7a4a; }
 .comment { font-size:12px; background:#fff8ee; border:1px solid #f3e0c2; border-radius:8px; padding:8px 10px; color:#7a5414; margin:6px 0; white-space:pre-wrap; }
 .actions { display:flex; gap:8px; flex-wrap:wrap; margin-top:8px; }
 .page .actions button { font-size:12px; padding:7px 10px; }

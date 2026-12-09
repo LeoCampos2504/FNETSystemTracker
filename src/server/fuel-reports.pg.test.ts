@@ -36,6 +36,10 @@ beforeEach(async () => {
     INSERT INTO fnet_mendel_zone_access VALUES ('BAS'),('SAL');
     CREATE TABLE sytex_supply_form_contexts(code TEXT, site_code TEXT, site_name TEXT, project TEXT DEFAULT '');
     INSERT INTO sytex_supply_form_contexts VALUES ('FO-26-200002','ST00263','Orán Centro');
+    CREATE TABLE sytex_supply_imports(id INT, imported_at TIMESTAMPTZ);
+    CREATE TABLE sytex_supply_import_items(import_id INT, formulario TEXT, description TEXT, quantity NUMERIC);
+    INSERT INTO sytex_supply_imports VALUES (1,'2026-12-01'),(2,'2026-12-05');
+    INSERT INTO sytex_supply_import_items VALUES (1,'FO-26-200002','Gas oil',50),(2,'FO-26-200002','Gas oil',100),(2,'FO-26-200002','Filtro',2),(2,'FO-26-300003','Filtro',1);
     CREATE TABLE sytex_site_answers(form_code TEXT, site_code TEXT, site_name TEXT);
     INSERT INTO sytex_site_answers VALUES ('FO-26-300003','ST00012','');`);
   for (const u of [admin, coord, tech, other, ctic]) await pg.query('INSERT INTO app_users(id,email,name,role) VALUES($1,$2,$3,$4)', [u.id, `${u.id}@x.test`, u.name, u.role]);
@@ -71,6 +75,16 @@ it('identifies generator loads by their Sytex form and takes the site from Sytex
   const rows = (await listFuelReports(db, tech)).rows;
   expect(rows.map(r => [r.ticketNumber, r.sytexForm, r.siteCode, r.siteName]).sort()).toEqual([
     ['12', 'FO-26-200002', 'ST263', 'Orán Centro'], ['13', 'FO-26-300003', 'ST012', null], ['14', 'FO-26-999999', 'ST005', null]]);
+});
+
+it('compares each generator load with the gas oil the latest Sytex import declares', async () => {
+  await create(tech, { siteCode: null, sytexForm: 'FO-26-200002', liters: 100.4, ticketNumber: '31' }, jpeg(31));
+  await create(tech, { siteCode: null, sytexForm: 'FO-26-300003', ticketNumber: '32' }, jpeg(32));
+  await create(tech, { siteCode: 'ST9', sytexForm: 'FO-26-777777', ticketNumber: '33' }, jpeg(33));
+  const byTicket = Object.fromEntries((await listFuelReports(db, tech)).rows.map(r => [r.ticketNumber, r.sytexCheck]));
+  expect(byTicket['31']).toEqual({ state: 'COINCIDE', declared: 100, reported: 100.4 });
+  expect(byTicket['32']).toEqual({ state: 'DIFIERE', declared: 0, reported: 100 });
+  expect(byTicket['33']).toEqual({ state: 'SIN_DATOS', declared: null, reported: 100 });
 });
 
 it('asks why a load was paid with Mendel and keeps Sytex forms only on generator loads', async () => {
