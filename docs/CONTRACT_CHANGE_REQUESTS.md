@@ -40,6 +40,12 @@ No hay "cambios chicos que no ameritan pasar por acá": si toca
 
 ## Resueltos
 
+### [Resuelto 2026-12-08] Fecha de compra de las facturas de Intra (aditivo)
+- Quién lo pide: Eugenia (coordinación).
+- Contrato afectado: `src/contracts/intra-transactions.ts` — se agrega `purchaseDates?: Record<string, { date: string; source: 'INTRA' | 'MENDEL' }>` a `IntraTransactionResult`. Es opcional.
+- Por qué: en Insumos, el buscador de stock solo debe proponer formularios posteriores a la compra. El listado de transacciones no trae la fecha de compra: sale de la fecha de factura del Excel de stock de Intra o, si no está, de la compra en Mendel con ese número de factura.
+- Impacto: `GET /api/operations/intra-transactions` lee `mendel_purchase_details` y `mendel_transactions` (solo lectura); sin cambios en `Api`, mocks ni Prisma.
+
 ### [Resuelto 2026-10-08] Control de sitios (aditivo)
 
 - **Cambio:** tipos nuevos `SiteControl`, `SiteControlRow`, `SiteFuelLoad`, `SiteServiceReport` y `SiteAnswer` en `src/contracts/operations.ts`; `GET /api/operations?kind=sites`.

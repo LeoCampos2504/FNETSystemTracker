@@ -121,3 +121,37 @@ export function invoiceBalances(rows: IntraTransaction[]) {
     return [key, { billed: billed.size === 1 ? total / 1000 : null, downloaded: downloaded / 1000, remaining: review ? null : (total - downloaded) / 1000 }] as const;
   }));
 }
+
+/** "0004-00011178", "00004-00011178" and "FC A 4-11178" are the same invoice. */
+export function invoiceNumberKey(value: string | null | undefined) {
+  const found = (value ?? '').match(/(\d{1,5})\s*-\s*(\d{1,8})(?!\d)/);
+  return found ? Number(found[1]) + '-' + Number(found[2]) : null;
+}
+
+export type PurchaseDate = { date: string; source: 'INTRA' | 'MENDEL' };
+
+/**
+ * When each invoice of the listing was bought. The listing only has the date of each download,
+ * so it comes from the invoice date of the Intra stock file (same invoice, product and region)
+ * or, failing that, from the purchase in Mendel with that invoice number. The earliest wins.
+ */
+export function purchaseDates(rows: IntraTransaction[], stock: Pick<IntraTransaction, 'invoice' | 'product' | 'scope' | 'date'>[], mendel: { invoice: string | null; date: string }[]) {
+  const fromStock = new Map<string, string>(), fromMendel = new Map<string, string>();
+  for (const line of stock) {
+    const key = transactionInvoiceKey(line), known = fromStock.get(key);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(line.date) && (!known || line.date < known)) fromStock.set(key, line.date);
+  }
+  for (const purchase of mendel) {
+    const key = invoiceNumberKey(purchase.invoice), known = key && fromMendel.get(key);
+    if (key && /^\d{4}-\d{2}-\d{2}$/.test(purchase.date) && (!known || purchase.date < known)) fromMendel.set(key, purchase.date);
+  }
+  const result: Record<string, PurchaseDate> = {};
+  for (const row of rows) {
+    const key = transactionInvoiceKey(row);
+    if (result[key]) continue;
+    const intra = fromStock.get(key), bought = fromMendel.get(invoiceNumberKey(row.invoice) ?? '');
+    if (intra) result[key] = { date: intra, source: 'INTRA' };
+    else if (bought) result[key] = { date: bought, source: 'MENDEL' };
+  }
+  return result;
+}

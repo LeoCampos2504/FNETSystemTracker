@@ -67,3 +67,17 @@ describe('stock candidates', () => {
     expect(stockCandidates(move(), items, status).map(c => c.item.key)).toEqual(['old', 'new']);
   });
 });
+
+describe('stock candidates and purchase date', () => {
+  const status = (row: Material) => supplyDischarge(row, [], row.key === 'seen' ? [move()] : [], true, false).status;
+  const items = [
+    item({ key: 'before', editedAt: '2026-11-10T00:00:00.000Z' }),
+    item({ key: 'same-day', editedAt: '2026-11-14T15:00:00.000Z' }),
+    item({ key: 'after', editedAt: '2026-11-20T00:00:00.000Z' }),
+    item({ key: 'seen', editedAt: '2026-11-21T00:00:00.000Z' }),
+  ];
+  it('only proposes forms from the purchase on, and never a possible download', () => {
+    expect(stockCandidates(move(), items, status, '2026-11-14').map(c => c.item.key)).toEqual(['same-day', 'after']);
+    expect(stockCandidates(move(), items, status).map(c => c.item.key)).toEqual(['before', 'same-day', 'after']);
+  });
+});

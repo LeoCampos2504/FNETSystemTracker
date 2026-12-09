@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { IntraTransaction } from '@/contracts/intra-transactions';
 import type { Material, SiteFuelLoad } from '@/contracts/operations';
-import { invoiceBalances, matchIntraTransactions, sytexFormLink, transactionInvoiceKey } from './intra-transactions';
+import { invoiceBalances, invoiceNumberKey, matchIntraTransactions, purchaseDates, sytexFormLink, transactionInvoiceKey } from './intra-transactions';
 
 const formId = '00000000-0000-4000-8000-000000000001';
 const link = 'https://fv.sytex.io/es/1/d/f/' + formId;
@@ -73,5 +73,23 @@ describe('Intra material reconciliation', () => {
     expect(matchIntraTransactions([move('Tercerizados')], [], items).links[2]?.id).toBe('wc');
     const twoServices = [...items, material('other', 'Desmalezado')];
     expect(matchIntraTransactions([move('Tercerizados')], [], twoServices)).toMatchObject({ links: {}, ambiguous: [] });
+  });
+});
+
+describe('Intra purchase dates', () => {
+  const sale = (invoice: string, product = 'Filtro AA 50x50x5', scope = 'BLAP - BAM - JUNIN'): IntraTransaction => ({ ...row, invoice, product, scope, date: '2026-12-01', fuel: false });
+  it('normalizes invoice numbers', () => {
+    expect(invoiceNumberKey('00004-00011178')).toBe(invoiceNumberKey('0004-00011178'));
+    expect(invoiceNumberKey('FC A 4-11178')).toBe('4-11178');
+    expect(invoiceNumberKey('sin factura')).toBeNull();
+  });
+  it('takes the Intra stock invoice date first and Mendel as fallback', () => {
+    const rows = [sale('0001-00005046'), sale('0004-00001277', 'Tercerizados', 'BLAP - BAS - TRENQUE LAUQUEN'), sale('0009-00000001')];
+    const stock = [{ invoice: '0001-00005046', product: 'Filtro AA 50x50x5', scope: 'BLAP - BAM - JUNIN', date: '2026-06-20' }];
+    const mendel = [{ invoice: '0001-00005046', date: '2026-06-18' }, { invoice: '00004-00001277', date: '2026-11-16' }, { invoice: '0004-00001277', date: '2026-11-20' }];
+    const dates = purchaseDates(rows, stock, mendel);
+    expect(dates[transactionInvoiceKey(rows[0])]).toEqual({ date: '2026-06-20', source: 'INTRA' });
+    expect(dates[transactionInvoiceKey(rows[1])]).toEqual({ date: '2026-11-16', source: 'MENDEL' });
+    expect(dates[transactionInvoiceKey(rows[2])]).toBeUndefined();
   });
 });

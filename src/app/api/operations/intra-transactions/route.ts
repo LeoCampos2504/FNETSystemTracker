@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import type { IntraTransactionReport } from '@/contracts/intra-transactions';
-import { matchIntraTransactions, transactionInvoiceKey } from '@/lib/intra-transactions';
+import { matchIntraTransactions, purchaseDates, transactionInvoiceKey } from '@/lib/intra-transactions';
+import { operationalDateKey } from '@/lib/operational-timezone';
 import { intraHash, readIntraUpload } from '@/server/intra-stock-import';
 import { parseTransactionXlsx } from '@/server/intra-transactions-import';
 import { requireOperationsSession } from '@/server/operations-http';
@@ -21,6 +22,14 @@ async function latest(db: Reader) {
   return row?.detail ?? null;
 }
 
+/** Invoice number and date of each Mendel purchase; the invoice typed by hand wins over Mendel's. */
+async function mendelInvoices(db: ReturnType<typeof getPrismaClient>) {
+  try {
+    const rows = await db.$queryRaw<{ invoice: string | null; date: Date }[]>`SELECT COALESCE(NULLIF(d.manual_invoice,''),d.source_invoice) AS invoice,t.transaction_date AS date FROM mendel_purchase_details d JOIN mendel_transactions t ON t.transaction_id=d.transaction_id WHERE COALESCE(NULLIF(d.manual_invoice,''),d.source_invoice) IS NOT NULL`;
+    return rows.map(row => ({ invoice: row.invoice, date: operationalDateKey(row.date) }));
+  } catch { return []; } // Without Mendel the Intra stock file still gives the dates.
+}
+
 export async function GET(request: Request) {
   const session = await requireOperationsSession();
   if (!session.ok) return session.response;
@@ -31,11 +40,12 @@ export async function GET(request: Request) {
     const report = await latest(getPrismaClient());
     if (!report) return NextResponse.json({ report, links: {}, ambiguous: [] }, { headers: privateHeaders });
     const rows = report.rows.filter(row => row.fuel === (kind === 'fuel'));
-    const [sources, pending] = await Promise.all([
+    const [sources, pending, mendel] = await Promise.all([
       kind === 'fuel'
         ? siteControl(session.actor).then(sites => matchIntraTransactions(rows, sites.fuel, []))
         : materials(session.actor).then(items => matchIntraTransactions(rows, [], items)),
       intraState(session.actor),
+      kind === 'material' ? mendelInvoices(getPrismaClient()) : Promise.resolve([]),
     ]);
     const stock = new Map<string, number | null>();
     const wanted = new Set(rows.map(transactionInvoiceKey));
@@ -45,6 +55,7 @@ export async function GET(request: Request) {
     }
     return NextResponse.json({
       report: { ...report, rows }, ...sources,
+      purchaseDates: purchaseDates(rows, pending.records, mendel),
       stock: Object.fromEntries([...stock].filter((entry): entry is [string, number] => entry[1] !== null)),
     }, { headers: privateHeaders });
   } catch (error) { return supplyFailure(error); }

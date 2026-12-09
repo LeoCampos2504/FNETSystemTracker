@@ -91,14 +91,17 @@ export type StockCandidate = { item: Material; status: SupplyDischargeStatus };
 
 /**
  * Insumos still to download that could use an invoice's remaining stock in Intra:
- * same zone and material, oldest first.
+ * same zone and material, oldest first. With the purchase date known, only forms dated (last edit
+ * in Sytex) on or after it: stock bought later cannot have been used before. A "posible descarga"
+ * is left out: the listing already shows a download for it.
  */
-export function stockCandidates(row: Pick<IntraTransaction, 'product' | 'operation'>, items: Material[], status: (item: Material) => SupplyDischargeStatus): StockCandidate[] {
+export function stockCandidates(row: Pick<IntraTransaction, 'product' | 'operation'>, items: Material[], status: (item: Material) => SupplyDischargeStatus, boughtOn?: string | null): StockCandidate[] {
   const zone = row.operation.trim().toUpperCase(), outsourced = isOutsourced(row.product);
   return items
     .filter(item => materialProject(item) && zoneCode(materialProject(item)) === zone
+      && (!boughtOn || (item.editedAt || item.syncedAt).slice(0, 10) >= boughtOn)
       && (outsourced ? !hasCatalogFamily(item.description) : sameMaterial(row.product, materialFamily(item.description), false)))
     .map(item => ({ item, status: status(item) }))
-    .filter(({ status }) => status === 'pending' || status === 'unknown' || status === 'undefined' || status === 'suggested' || status === 'partial')
+    .filter(({ status }) => status === 'pending' || status === 'unknown' || status === 'undefined' || status === 'partial')
     .sort((a, b) => (a.item.editedAt ?? a.item.syncedAt).localeCompare(b.item.editedAt ?? b.item.syncedAt));
 }

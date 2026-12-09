@@ -77,7 +77,7 @@ export function SupplyStockSearch({ intra, items, statusOf, zones, onOpen }: { i
       const key = transactionInvoiceKey(row), current = latest.get(key);
       if (!current || row.date > current.date) latest.set(key, row);
     }
-    return [...latest].map(([key, row]) => ({ key, row, remaining: intra.data?.stock?.[key] ?? intra.balances.get(key)?.remaining ?? null }))
+    return [...latest].map(([key, row]) => ({ key, row, bought: intra.data?.purchaseDates?.[key] ?? null, remaining: intra.data?.stock?.[key] ?? intra.balances.get(key)?.remaining ?? null }))
       .filter(entry => entry.remaining !== null && entry.remaining > 0)
       .sort((a, b) => a.row.date.localeCompare(b.row.date) || a.row.invoice.localeCompare(b.row.invoice));
   }, [intra.data, intra.balances]);
@@ -86,14 +86,14 @@ export function SupplyStockSearch({ intra, items, statusOf, zones, onOpen }: { i
   const pages = Math.max(1, Math.ceil(found.length / 10)), current = Math.min(page, pages);
   return <details className={s.card}>
     <summary><b>Buscar dónde descargar stock de Intra</b> · {found.length} facturas con saldo</summary>
-    <p className={s.note}>Para cada factura con saldo se proponen los insumos todavía sin descargar de la misma zona y el mismo material, del más antiguo al más nuevo. Verificá el formulario antes de cargarlo en Intra.</p>
+    <p className={s.note}>Para cada factura con saldo se proponen los insumos todavía sin descargar de la misma zona y el mismo material, con fecha igual o posterior a la compra (factura del Excel de stock de Intra o compra en Mendel), del más antiguo al más nuevo. Verificá el formulario antes de cargarlo en Intra.</p>
     <div className={s.toolbar}><input aria-label="Buscar factura o material con saldo" placeholder="Factura o material…" size={36} value={query} onChange={e => { setQuery(e.target.value); setPage(1); }} /></div>
     <div className={s.tableWrap}><table className={s.compact}>
       <thead><tr><th>Factura · material</th><th>Saldo en Intra</th><th>Insumos sugeridos</th></tr></thead>
-      <tbody>{found.slice((current - 1) * 10, current * 10).map(({ key, row, remaining }) => {
-        const candidates = stockCandidates(row, items, statusOf);
+      <tbody>{found.slice((current - 1) * 10, current * 10).map(({ key, row, bought, remaining }) => {
+        const candidates = stockCandidates(row, items, statusOf, bought?.date);
         return <tr key={key}>
-          <td><strong>{row.invoice}</strong><small>{row.product} · {row.operation}</small><small>Último movimiento {date(row.date)}</small></td>
+          <td><strong>{row.invoice}</strong><small>{row.product} · {row.operation}</small><small>{bought ? 'Compra ' + date(bought.date) + (bought.source === 'MENDEL' ? ' · según Mendel' : ' · según Intra') : 'Fecha de compra desconocida: se muestran todos'}</small><small>Último movimiento {date(row.date)}</small></td>
           <td className={s.nowrap}><strong>{number(remaining ?? 0)}</strong></td>
           <td>{candidates.length ? candidates.slice(0, 5).map(({ item, status }) =>
             <small key={item.key}><button type="button" onClick={() => onOpen(item.formulario)}>{item.formulario}</button> · {item.siteCode} · {item.quantity ?? '—'} · {date(item.editedAt || item.syncedAt)} · {supplyDischargeLabels[status]}</small>)

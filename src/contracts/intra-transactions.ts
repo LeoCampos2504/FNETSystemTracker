@@ -31,4 +31,6 @@ export type IntraTransactionResult = {
   reviewSources?: string[];
   formEvidence?: Record<number, string[]>;
   stock?: Record<string, number>;
+  /** Purchase date of each invoice (key: transactionInvoiceKey), from the Intra stock file or Mendel. */
+  purchaseDates?: Record<string, { date: string; source: 'INTRA' | 'MENDEL' }>;
 };
