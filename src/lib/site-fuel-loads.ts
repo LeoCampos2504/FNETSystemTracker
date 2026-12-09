@@ -44,9 +44,38 @@ export function reconcileFuelLoads(rows: SiteFuelLoad[]): SiteFuelLoad[] {
     const sytex = group.filter((r) => r.source === "Sytex"), n8n = group.filter((r) => r.source === "n8n");
     if (sytex.length === 1 && n8n.length === 1) replaced.add(sytex[0].id);
   }
-  const kept = rows.filter((r) => !replaced.has(r.id));
+  return flagPossibleDuplicates(rows.filter((r) => !replaced.has(r.id)));
+}
+
+const formSite = (row: SiteFuelLoad) => JSON.stringify([row.formCode, siteCodeKey(row.siteCode)]);
+const sameMeasure = (a: string | null, b: string | null) => a === null || b === null || measure(a) === measure(b);
+const dayOf = (value: string) => { try { return operationalDateKey(value); } catch { return value.slice(0, 10); } };
+const sameDay = (a: string | null, b: string | null) => a === null || b === null || dayOf(a) === dayOf(b);
+const history = (row: SiteFuelLoad) => (row.review?.version ?? 0) + (row.downloadReview?.version ?? 0) > 0;
+
+/**
+ * The old n8n table repeats loads that Sytex already brings: same form, same site, same liters, a compatible
+ * horómetro and the same day (or no date on either side). Listing both would count the fuel twice when it is downloaded in Intra, so only one copy stays, paired
+ * one to one (two real loads of 100 L in one form stay two). The copy someone already reviewed or confirmed as
+ * downloaded wins, so no confirmation is lost; otherwise the Sytex copy, which is the source.
+ */
+export function dropRepeatedSourceCopies(rows: SiteFuelLoad[]): SiteFuelLoad[] {
+  const sytexByForm = new Map<string, SiteFuelLoad[]>();
+  for (const row of rows) if (row.source === "Sytex" && row.liters !== null) sytexByForm.set(formSite(row), [...(sytexByForm.get(formSite(row)) ?? []), row]);
+  const paired = new Set<string>(), dropped = new Set<string>();
+  for (const old of rows) {
+    if (old.source !== "n8n" || old.liters === null) continue;
+    const twin = (sytexByForm.get(formSite(old)) ?? []).find((row) => !paired.has(row.id)
+      && Math.abs((row.liters ?? 0) - (old.liters ?? 0)) < 0.001 && sameMeasure(row.hourmeter, old.hourmeter) && sameDay(row.date, old.date));
+    if (!twin) continue;
+    paired.add(twin.id);
+    dropped.add(history(old) && !history(twin) ? twin.id : old.id);
+  }
+  return dropped.size ? flagPossibleDuplicates(rows.filter((row) => !dropped.has(row.id))) : rows;
+}
+
+function flagPossibleDuplicates(kept: SiteFuelLoad[]): SiteFuelLoad[] {
   const byForm = new Map<string, SiteFuelLoad[]>();
-  const formSite = (row: SiteFuelLoad) => JSON.stringify([row.formCode, siteCodeKey(row.siteCode)]);
   for (const row of kept) {
     const group = byForm.get(formSite(row)) ?? [];
     group.push(row);

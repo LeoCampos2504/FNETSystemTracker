@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { SiteFuelLoad } from "@/contracts/operations";
-import { fuelInDateRange, reconcileFuelLoads, reviewedFuelByOperation } from "./site-fuel-loads";
+import { dropRepeatedSourceCopies, fuelInDateRange, reconcileFuelLoads, reviewedFuelByOperation } from "./site-fuel-loads";
 const load=(id:string,changes:Partial<SiteFuelLoad>={}):SiteFuelLoad=>({id,formCode:"FO-26-000001",siteCode:"ST00001",siteName:"Sitio de prueba",project:"NON - MPC",date:"2026-11-01T11:00:00Z",liters:40,fuel:null,levelBefore:"30",levelAfter:"70",hourmeter:"120",origin:"PREVENTIVO",source:"Sytex",link:null,...changes});
 describe("fuel events, never site totals",()=>{
   it("keeps all dates at the same site across preventive, corrective and other forms",()=>{
@@ -18,6 +18,22 @@ describe("fuel events, never site totals",()=>{
   });
   it("keeps events with different meters or sites even with the same form/time/amount",()=>{
     expect(reconcileFuelLoads([load("a"),load("b",{source:"n8n",hourmeter:"121"}),load("c",{source:"n8n",siteCode:"ST00002"})])).toHaveLength(3);
+  });
+  it("keeps one copy of a load the old n8n table repeats from Sytex, so it is not downloaded twice",()=>{
+    const fromSytex=load("s",{dateBasis:"FORM_START"}),fromN8n=load("n",{source:"n8n",dateBasis:"FORM_START"});
+    const rows=dropRepeatedSourceCopies([fromSytex,fromN8n]);
+    expect(rows.map(r=>r.id)).toEqual(["s"]);expect(rows[0].possibleDuplicate).toBe(false);
+    // ECP insumo copies have no date on either side; two real loads of the same liters stay two.
+    const undated={date:null,dateBasis:"UNVERIFIED" as const,hourmeter:null,evidence:"SUPPLY_DECLARATION" as const};
+    expect(dropRepeatedSourceCopies([load("s1",undated),load("s2",undated),load("n1",{...undated,source:"n8n",evidence:undefined})]).map(r=>r.id).sort()).toEqual(["s1","s2"]);
+  });
+  it("never drops the copy that already has a review or a download confirmation",()=>{
+    const review={ok:true,changed:false,version:2,sourceHash:"x",updatedAt:null,updatedBy:null};
+    expect(dropRepeatedSourceCopies([load("s"),load("n",{source:"n8n",downloadReview:review})]).map(r=>r.id)).toEqual(["n"]);
+  });
+  it("keeps n8n loads that differ from Sytex in liters, horómetro, site or day",()=>{
+    const rows=[load("s"),load("a",{source:"n8n",liters:41}),load("b",{source:"n8n",hourmeter:"121"}),load("c",{source:"n8n",siteCode:"ST00002"}),load("d",{source:"n8n",date:"2026-11-05T11:00:00Z"})];
+    expect(dropRepeatedSourceCopies(rows)).toHaveLength(5);
   });
   it("filters instant dates in Argentina and includes undated events when no dates are selected",()=>{
     expect(fuelInDateRange("2026-11-02T01:30:00Z",{from:"2026-11-01",to:"2026-11-01"})).toBe(true);

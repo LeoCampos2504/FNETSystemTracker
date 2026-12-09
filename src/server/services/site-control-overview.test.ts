@@ -60,9 +60,9 @@ describe("fuel overview reads every authorized event",()=>{
     ]);
     mock.fuel.mockResolvedValue([load(BigInt(1))]);
     const { fuel } = await siteControl(actor);
-    expect(fuel.map(({ date, dateBasis, liters }) => ({ date, dateBasis, liters }))).toEqual([
-      { date: '2026-11-02', dateBasis: 'FORM_DATE', liters: 50 },
-      { date: '2026-11-02', dateBasis: 'FORM_DATE', liters: 50 },
+    // The n8n copy of the same 50 L load is dropped: one load, never downloaded twice.
+    expect(fuel.map(({ date, dateBasis, liters, source }) => ({ date, dateBasis, liters, source }))).toEqual([
+      { date: '2026-11-02', dateBasis: 'FORM_DATE', liters: 50, source: 'Sytex' },
     ]);
   });
   it('keeps the FO date and measurements beside both Intra invoices without requiring the auxiliary link table', async () => {
