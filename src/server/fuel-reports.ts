@@ -168,17 +168,24 @@ export function groupSubZones(pairs: { zone: string; sub_zone: string }[]) {
   }
   return Object.fromEntries([...map].map(([zone, list]) => [zone, [...list.values()].sort((a, b) => a.localeCompare(b, 'es'))]));
 }
+/** Sub-zones the business confirmed for a zone, so they are offered even before Sytex data shows them. */
+const CONFIRMED_SUBZONES: Record<string, string[]> = { NON: ['Jujuy', 'Salta', 'Orán', 'Metán'] };
 async function knownZones(db: FuelDb) {
+  // Every place the app already knows a zone: tracker tasks, forms synced from Sytex and the Mendel zone control.
   const projects = await db.query<{ zone: string }>(`SELECT DISTINCT proyecto AS zone FROM preventivos WHERE proyecto IS NOT NULL
-    UNION SELECT DISTINCT proyecto FROM correctivos WHERE proyecto IS NOT NULL`);
+    UNION SELECT DISTINCT proyecto FROM correctivos WHERE proyecto IS NOT NULL
+    UNION SELECT DISTINCT project FROM sytex_supply_form_contexts WHERE project<>''
+    UNION SELECT DISTINCT zone FROM fnet_mendel_zone_access WHERE zone<>''
+    UNION SELECT DISTINCT zone FROM fnet_mendel_zone_expenses WHERE zone<>''`);
   // Zones already used in this module are kept as written.
   const used = await db.query<{ zone: string; sub_zone: string }>('SELECT zone,sub_zone FROM fnet_fuel_technicians UNION SELECT DISTINCT zone,sub_zone FROM fnet_fuel_reports');
   const sytex = await db.query<{ zone: string; sub_zone: string }>(`SELECT DISTINCT p.proyecto AS zone, d.sub_zone FROM sytex_task_dates d
     JOIN (SELECT codigo, proyecto FROM preventivos UNION SELECT codigo, proyecto FROM correctivos) p ON p.codigo=d.code
     WHERE d.sub_zone<>'' AND p.proyecto IS NOT NULL`);
   const guards = await db.query<{ zone: string; sub_zone: string }>("SELECT DISTINCT zone, sub_zone FROM ops_guard_crews WHERE sub_zone<>''");
-  const zones = [...new Set([...projects.map(r => zoneOfProject(r.zone)), ...used.map(r => r.zone)].filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es'));
-  const subZones = groupSubZones([...sytex.map(r => ({ zone: zoneOfProject(r.zone), sub_zone: r.sub_zone })), ...guards.map(r => ({ zone: zoneOfProject(r.zone), sub_zone: r.sub_zone })), ...used]);
+  const zones = [...new Set([...projects.map(r => zoneOfProject(r.zone)), ...used.map(r => r.zone), ...Object.keys(CONFIRMED_SUBZONES)].filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es'));
+  const subZones = groupSubZones([...sytex.map(r => ({ zone: zoneOfProject(r.zone), sub_zone: r.sub_zone })), ...guards.map(r => ({ zone: zoneOfProject(r.zone), sub_zone: r.sub_zone })), ...used,
+    ...Object.entries(CONFIRMED_SUBZONES).flatMap(([zone, list]) => list.map(sub_zone => ({ zone, sub_zone })))]);
   return { zones, subZones };
 }
 export async function listFuelReports(db: FuelDb, user: User, raw: Partial<z.infer<typeof filtersSchema>> = {}) {

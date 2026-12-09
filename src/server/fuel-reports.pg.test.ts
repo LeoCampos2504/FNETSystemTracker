@@ -31,7 +31,10 @@ beforeEach(async () => {
     INSERT INTO sytex_task_dates VALUES ('TA-1','METAN'),('TA-2','Orán'),('TA-3',''),('TA-9','Huérfana');
     CREATE TABLE ops_guard_crews(zone TEXT, sub_zone TEXT NOT NULL DEFAULT '');
     INSERT INTO ops_guard_crews VALUES ('NON','Metán'),('NON','Jujuy');
-    CREATE TABLE sytex_supply_form_contexts(code TEXT, site_code TEXT, site_name TEXT);
+    CREATE TABLE fnet_mendel_zone_access(zone TEXT);
+    CREATE TABLE fnet_mendel_zone_expenses(zone TEXT);
+    INSERT INTO fnet_mendel_zone_access VALUES ('BAS'),('SAL');
+    CREATE TABLE sytex_supply_form_contexts(code TEXT, site_code TEXT, site_name TEXT, project TEXT DEFAULT '');
     INSERT INTO sytex_supply_form_contexts VALUES ('FO-26-200002','ST00263','Orán Centro');
     CREATE TABLE sytex_site_answers(form_code TEXT, site_code TEXT, site_name TEXT);
     INSERT INTO sytex_site_answers VALUES ('FO-26-300003','ST00012','');`);
@@ -49,11 +52,11 @@ it('saves a generator load with its ticket photo, normalized site and a self-des
   const { id } = await create(tech, { zone: 'NON', subZone: 'Metán' });
   const { rows, zones, subZones, ownZone, ownSubZone } = await listFuelReports(db, tech);
   expect([ownZone, ownSubZone]).toEqual(['Salta - Metán', 'Metán']);
-  expect(subZones.NON).toEqual(['Jujuy', 'Metán', 'Orán']);
+  expect(subZones.NON).toEqual(['Jujuy', 'Metán', 'Orán', 'Salta']);
   expect(rows[0].subZone).toBe('Metán');
   expect((await listFuelReports(db, coord, { subZone: 'Orán' })).rows).toHaveLength(0);
   expect((await listFuelReports(db, coord, { zone: 'NON', subZone: 'Metán' })).rows).toHaveLength(1);
-  expect(zones).toEqual(['BAS', 'JUJ', 'NON', 'Salta - Metán']);
+  expect(zones).toEqual(['BAS', 'JUJ', 'NON', 'SAL', 'Salta - Metán']);
   expect(rows).toHaveLength(1);
   expect(rows[0]).toMatchObject({ id, status: 'PENDIENTE', siteCode: 'ST078', liters: 100, loadedAt: '2026-12-06T09:24', reporter: 'Técnico Uno' });
   expect(rows[0].files).toEqual([{ id: expect.any(String), kind: 'TICKET', fileName: '2026-12-06_GENERADOR_ST078_Ticket-0427_100L.jpg' }]);
