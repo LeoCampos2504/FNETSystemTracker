@@ -24,18 +24,30 @@ beforeEach(async () => {
     CREATE TABLE app_sessions(id UUID PRIMARY KEY DEFAULT gen_random_uuid(),user_id UUID);
     CREATE TABLE ops_ctic_users(user_id UUID PRIMARY KEY);
     CREATE TABLE preventivos(proyecto TEXT); CREATE TABLE correctivos(proyecto TEXT);
-    INSERT INTO preventivos VALUES ('NON - MPC'),('BAS - MPC'),(NULL); INSERT INTO correctivos VALUES ('NON - MCC'),('juj');`);
+    INSERT INTO preventivos VALUES ('NON - MPC'),('BAS - MPC'),(NULL); INSERT INTO correctivos VALUES ('NON - MCC'),('juj');
+    ALTER TABLE preventivos ADD COLUMN codigo TEXT; ALTER TABLE correctivos ADD COLUMN codigo TEXT;
+    INSERT INTO preventivos VALUES ('NON - MPC','TA-1'),('NON - MPC','TA-2'),('BAS - MPC','TA-3');
+    CREATE TABLE sytex_task_dates(code TEXT, sub_zone TEXT NOT NULL DEFAULT '');
+    INSERT INTO sytex_task_dates VALUES ('TA-1','METAN'),('TA-2','Orán'),('TA-3',''),('TA-9','Huérfana');
+    CREATE TABLE ops_guard_crews(zone TEXT, sub_zone TEXT NOT NULL DEFAULT '');
+    INSERT INTO ops_guard_crews VALUES ('NON','Metán'),('NON','Jujuy');`);
   for (const u of [admin, coord, tech, other, ctic]) await pg.query('INSERT INTO app_users(id,email,name,role) VALUES($1,$2,$3,$4)', [u.id, `${u.id}@x.test`, u.name, u.role]);
   await pg.query('INSERT INTO ops_ctic_users VALUES($1)', [ctic.id]);
   await pg.exec(readFileSync(new URL('../../prisma/migrations/20261209_add_fuel_reports/migration.sql', import.meta.url), 'utf8'));
+  await pg.exec(readFileSync(new URL('../../prisma/migrations/20261210_add_fuel_subzones/migration.sql', import.meta.url), 'utf8'));
   for (const t of [tech, other]) await pg.query('INSERT INTO fnet_fuel_technicians(user_id,zone,created_by) VALUES($1,$2,$3)', [t.id, 'Salta - Metán', admin.id]);
 });
 afterEach(async () => { await pg.close(); });
 
 it('saves a generator load with its ticket photo, normalized site and a self-describing file name', async () => {
-  const { id } = await create(tech, {});
-  const { rows, zones, ownZone } = await listFuelReports(db, tech);
-  expect(ownZone).toBe('Salta - Metán');
+  await pg.query('UPDATE fnet_fuel_technicians SET sub_zone=$1 WHERE user_id=$2', ['Metán', tech.id]);
+  const { id } = await create(tech, { zone: 'NON', subZone: 'Metán' });
+  const { rows, zones, subZones, ownZone, ownSubZone } = await listFuelReports(db, tech);
+  expect([ownZone, ownSubZone]).toEqual(['Salta - Metán', 'Metán']);
+  expect(subZones.NON).toEqual(['Jujuy', 'Metán', 'Orán']);
+  expect(rows[0].subZone).toBe('Metán');
+  expect((await listFuelReports(db, coord, { subZone: 'Orán' })).rows).toHaveLength(0);
+  expect((await listFuelReports(db, coord, { zone: 'NON', subZone: 'Metán' })).rows).toHaveLength(1);
   expect(zones).toEqual(['BAS', 'JUJ', 'NON', 'Salta - Metán']);
   expect(rows).toHaveLength(1);
   expect(rows[0]).toMatchObject({ id, status: 'PENDIENTE', siteCode: 'ST078', liters: 100, loadedAt: '2026-12-06T09:24', reporter: 'Técnico Uno' });

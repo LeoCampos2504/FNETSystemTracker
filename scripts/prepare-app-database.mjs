@@ -5,6 +5,7 @@ import pg from "pg";
 import { importInitialSupplySources } from "./import-initial-supply-sources.mjs";
 
 const guardSubzoneMigration = "20261204_add_guard_subzones";
+const fuelSubzoneMigration = "20261210_add_fuel_subzones";
 const ownedMigrations = [
   "20260916_add_fnet_task_assignments",
   "20260924_add_app_users",
@@ -29,6 +30,7 @@ const ownedMigrations = [
   "20261116_add_mendel_purchase_comments",
   guardSubzoneMigration,
   "20261209_add_fuel_reports",
+  fuelSubzoneMigration,
 ];
 const ownedTables = new Set([
   "fnet_audit_people", "fnet_audit_records", "fnet_audit_files",
@@ -55,6 +57,13 @@ export function readAppMigrations() {
         throw new Error("UNEXPECTED_APP_MIGRATION_STATEMENT");
       }
       return { name, sql: source, tables: [{ name: "ops_guard_crews", columns: ["sub_zone"] }], checksum };
+    }
+    if (name === fuelSubzoneMigration) {
+      // Allow only these additive sub-zone columns on the FNET fuel load tables.
+      if (!/^ALTER TABLE "fnet_fuel_reports"\s+ADD COLUMN IF NOT EXISTS "sub_zone" VARCHAR\(80\) NOT NULL DEFAULT '';\s+ALTER TABLE "fnet_fuel_technicians"\s+ADD COLUMN IF NOT EXISTS "sub_zone" VARCHAR\(80\) NOT NULL DEFAULT '';$/.test(source.trim())) {
+        throw new Error("UNEXPECTED_APP_MIGRATION_STATEMENT");
+      }
+      return { name, sql: source, tables: [{ name: "fnet_fuel_reports", columns: ["sub_zone"] }, { name: "fnet_fuel_technicians", columns: ["sub_zone"] }], checksum };
     }
     if (/^\s*(?:ALTER|DROP|TRUNCATE|DELETE|UPDATE|INSERT)\b/im.test(source)) throw new Error("UNEXPECTED_APP_MIGRATION_STATEMENT");
     const tables = [...source.matchAll(/CREATE TABLE(?: IF NOT EXISTS)? "([^"]+)" \(\n([\s\S]*?)\n\);/g)].map((match) => ({

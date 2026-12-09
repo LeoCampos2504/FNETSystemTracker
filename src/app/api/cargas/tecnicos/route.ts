@@ -18,7 +18,7 @@ export async function POST(request: Request) {
     const session = await requireFuelSession(); if (!session.ok) return session.response;
     if (session.user.role !== 'ADMIN') return NextResponse.json({ code: 'FORBIDDEN' }, { status: 403, headers: fuelHeaders });
     const input = await readInput(request, fuelTechnicianSchema);
-    const payload = input.action === 'create' ? { action: 'create' as const, email: input.email, name: input.name, zone: input.zone, passwordHash: await hash(input.password, 12) } : input;
+    const payload = input.action === 'create' ? { action: 'create' as const, email: input.email, name: input.name, zone: input.zone, subZone: input.subZone, passwordHash: await hash(input.password, 12) } : input;
     const result = await getPrismaClient().$transaction(tx => saveFuelTechnician(fuelRunner(tx), session.user, payload));
     return NextResponse.json(result, { headers: fuelHeaders });
   } catch (e) { return fuelFailure(e); }

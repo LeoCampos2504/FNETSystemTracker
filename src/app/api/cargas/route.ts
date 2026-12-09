@@ -8,7 +8,7 @@ export async function GET(request: Request) {
   try {
     const session = await requireFuelSession(); if (!session.ok) return session.response;
     const params = new URL(request.url).searchParams;
-    const result = await listFuelReports(fuelRunner(getPrismaClient()), session.user, { status: (params.get('estado') ?? undefined) as never, zone: params.get('zona') ?? undefined, from: params.get('desde') ?? undefined, to: params.get('hasta') ?? undefined });
+    const result = await listFuelReports(fuelRunner(getPrismaClient()), session.user, { status: (params.get('estado') ?? undefined) as never, zone: params.get('zona') ?? undefined, subZone: params.get('subzona') ?? undefined, from: params.get('desde') ?? undefined, to: params.get('hasta') ?? undefined });
     return NextResponse.json({ ...result, user: { name: session.user.name, role: session.user.role } }, { headers: fuelHeaders });
   } catch (e) { return fuelFailure(e); }
 }

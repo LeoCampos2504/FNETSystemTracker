@@ -50,7 +50,7 @@ export function parseLoadedAt(value: string, now = new Date()) {
 }
 
 type ReportDbRow = {
-  id: string; version: number; status: FuelStatus; zone: string; loaded_at: string | Date; station: string; fuel: FuelReportRow['fuel'];
+  id: string; version: number; status: FuelStatus; zone: string; sub_zone: string; loaded_at: string | Date; station: string; fuel: FuelReportRow['fuel'];
   liters: string | number; operation: FuelReportRow['operation']; site_code: string | null; site_name: string | null; vehicle_plate: string | null;
   odometer_km: number | null; payment: FuelReportRow['payment']; ticket_number: string | null; sytex_form: string | null; notes: string;
   review_comment: string; reviewer_name: string | null; reviewed_at: string | Date | null; reporter_name: string; reporter_id: string; created_at: string | Date;
@@ -60,7 +60,7 @@ const iso = (v: string | Date | null) => v === null ? null : new Date(v).toISOSt
 /** Local (UTC-3) "YYYY-MM-DDTHH:mm" for display and file names. */
 export function localStamp(v: string | Date) { return new Date(new Date(v).getTime() - 3 * 3600 * 1000).toISOString().slice(0, 16); }
 
-const REPORT_SELECT = `SELECT r.id,r.version,r.status,r.zone,r.loaded_at,r.station,r.fuel,r.liters,r.operation,r.site_code,r.site_name,r.vehicle_plate,r.odometer_km,
+const REPORT_SELECT = `SELECT r.id,r.version,r.status,r.zone,r.sub_zone,r.loaded_at,r.station,r.fuel,r.liters,r.operation,r.site_code,r.site_name,r.vehicle_plate,r.odometer_km,
   r.payment,r.ticket_number,r.sytex_form,r.notes,r.review_comment,rv.name AS reviewer_name,r.reviewed_at,u.name AS reporter_name,r.reporter_id,r.created_at,
   (SELECT p.odometer_km FROM fnet_fuel_reports p WHERE p.vehicle_plate=r.vehicle_plate AND p.id<>r.id AND p.status<>'ANULADA' AND p.loaded_at<r.loaded_at ORDER BY p.loaded_at DESC LIMIT 1) AS previous_km
   FROM fnet_fuel_reports r JOIN app_users u ON u.id=r.reporter_id LEFT JOIN app_users rv ON rv.id=r.reviewed_by`;
@@ -68,7 +68,7 @@ const REPORT_SELECT = `SELECT r.id,r.version,r.status,r.zone,r.loaded_at,r.stati
 function toRow(r: ReportDbRow, files: { id: string; report_id: string; kind: 'TICKET' | 'EXTRA'; file_name: string }[]): FuelReportRow {
   const kmWarning = r.vehicle_plate !== null && r.odometer_km !== null && r.previous_km !== null && r.odometer_km <= r.previous_km;
   return {
-    id: r.id, version: r.version, status: r.status, zone: r.zone, loadedAt: localStamp(r.loaded_at), station: r.station, fuel: r.fuel, liters: Number(r.liters),
+    id: r.id, version: r.version, status: r.status, zone: r.zone, subZone: r.sub_zone, loadedAt: localStamp(r.loaded_at), station: r.station, fuel: r.fuel, liters: Number(r.liters),
     operation: r.operation, siteCode: r.site_code, siteName: r.site_name, vehiclePlate: r.vehicle_plate, odometerKm: r.odometer_km, payment: r.payment,
     ticketNumber: r.ticket_number, sytexForm: r.sytex_form, notes: r.notes, reviewComment: r.review_comment, reviewedBy: r.reviewer_name, reviewedAt: iso(r.reviewed_at),
     reporter: r.reporter_name, reporterId: r.reporter_id, createdAt: iso(r.created_at)!, previousKm: r.previous_km, kmWarning,
@@ -114,10 +114,10 @@ export async function createFuelReport(db: FuelDb, user: User, raw: FuelReportIn
   if (samePhoto.length) throw new FuelReportError('DUPLICATE_PHOTO', 409);
 
   const id = randomUUID();
-  await db.query(`INSERT INTO fnet_fuel_reports(id,request_id,request_hash,reporter_id,zone,loaded_at,station,fuel,liters,operation,site_code,site_name,vehicle_plate,odometer_km,payment,ticket_number,ticket_key,sytex_form,notes)
-    VALUES($1::uuid,$2::uuid,$3,$4::uuid,$5,$6::timestamptz,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19) RETURNING id`,
+  await db.query(`INSERT INTO fnet_fuel_reports(id,request_id,request_hash,reporter_id,zone,loaded_at,station,fuel,liters,operation,site_code,site_name,vehicle_plate,odometer_km,payment,ticket_number,ticket_key,sytex_form,notes,sub_zone)
+    VALUES($1::uuid,$2::uuid,$3,$4::uuid,$5,$6::timestamptz,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20) RETURNING id`,
   [id, input.requestId, requestHash, user.id, normalized.zone, loadedAt.toISOString(), normalized.station, normalized.fuel, normalized.liters, normalized.operation,
-    normalized.siteCode, normalized.siteName, normalized.vehiclePlate, normalized.odometerKm, normalized.payment, normalized.ticketNumber, key, normalized.sytexForm, normalized.notes]);
+    normalized.siteCode, normalized.siteName, normalized.vehiclePlate, normalized.odometerKm, normalized.payment, normalized.ticketNumber, key, normalized.sytexForm, normalized.notes, normalized.subZone]);
   const named = { loadedAt: localStamp(loadedAt), operation: normalized.operation, siteCode: normalized.siteCode, vehiclePlate: normalized.vehiclePlate, ticketNumber: normalized.ticketNumber, liters: normalized.liters };
   for (const p of photos) {
     await db.query(`INSERT INTO fnet_fuel_report_files(id,report_id,kind,position,file_name,mime_type,byte_count,file_hash,content) VALUES($1::uuid,$2::uuid,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
@@ -130,6 +130,7 @@ export async function createFuelReport(db: FuelDb, user: User, raw: FuelReportIn
 const filtersSchema = z.object({
   status: z.enum(['PENDIENTE', 'OK', 'OBSERVADA', 'ANULADA', 'TODAS']).default('TODAS'),
   zone: z.string().trim().max(80).default(''),
+  subZone: z.string().trim().max(80).default(''),
   from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).or(z.literal('')).default(''),
   to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).or(z.literal('')).default(''),
 });
@@ -138,32 +139,53 @@ export function zoneOfProject(project: string) {
   const cut = project.indexOf(' - ');
   return (cut > 0 ? project.slice(0, cut) : project).trim().toUpperCase();
 }
+/** Mixed case beats all caps, accents beat none: "Metán" > "Metan" > "METAN". */
+const spelling = (v: string) => (v !== v.toUpperCase() ? 2 : 0) + (/[\u0300-\u036f]/.test(v.normalize('NFD')) ? 1 : 0);
+const fold = (v: string) => v.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
+/** Sub-zones per zone from Sytex tasks, guard crews and this module; "Metán" and "METAN" are one (the accented, mixed-case spelling wins). */
+export function groupSubZones(pairs: { zone: string; sub_zone: string }[]) {
+  const map = new Map<string, Map<string, string>>();
+  for (const { zone, sub_zone } of pairs) {
+    const name = (sub_zone ?? '').trim(); if (!zone || !name) continue;
+    const list = map.get(zone) ?? new Map<string, string>(), key = fold(name), prev = list.get(key);
+    if (!prev || spelling(name) > spelling(prev)) list.set(key, name);
+    map.set(zone, list);
+  }
+  return Object.fromEntries([...map].map(([zone, list]) => [zone, [...list.values()].sort((a, b) => a.localeCompare(b, 'es'))]));
+}
 async function knownZones(db: FuelDb) {
   const projects = await db.query<{ zone: string }>(`SELECT DISTINCT proyecto AS zone FROM preventivos WHERE proyecto IS NOT NULL
     UNION SELECT DISTINCT proyecto FROM correctivos WHERE proyecto IS NOT NULL`);
   // Zones already used in this module are kept as written.
-  const used = await db.query<{ zone: string }>('SELECT zone FROM fnet_fuel_technicians UNION SELECT DISTINCT zone FROM fnet_fuel_reports');
-  return [...new Set([...projects.map(r => zoneOfProject(r.zone)), ...used.map(r => r.zone)].filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es'));
+  const used = await db.query<{ zone: string; sub_zone: string }>('SELECT zone,sub_zone FROM fnet_fuel_technicians UNION SELECT DISTINCT zone,sub_zone FROM fnet_fuel_reports');
+  const sytex = await db.query<{ zone: string; sub_zone: string }>(`SELECT DISTINCT p.proyecto AS zone, d.sub_zone FROM sytex_task_dates d
+    JOIN (SELECT codigo, proyecto FROM preventivos UNION SELECT codigo, proyecto FROM correctivos) p ON p.codigo=d.code
+    WHERE d.sub_zone<>'' AND p.proyecto IS NOT NULL`);
+  const guards = await db.query<{ zone: string; sub_zone: string }>("SELECT DISTINCT zone, sub_zone FROM ops_guard_crews WHERE sub_zone<>''");
+  const zones = [...new Set([...projects.map(r => zoneOfProject(r.zone)), ...used.map(r => r.zone)].filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es'));
+  const subZones = groupSubZones([...sytex.map(r => ({ zone: zoneOfProject(r.zone), sub_zone: r.sub_zone })), ...guards.map(r => ({ zone: zoneOfProject(r.zone), sub_zone: r.sub_zone })), ...used]);
+  return { zones, subZones };
 }
 export async function listFuelReports(db: FuelDb, user: User, raw: Partial<z.infer<typeof filtersSchema>> = {}) {
   assertActive(user);
   const f = filtersSchema.parse(raw);
   const reviewer = await canReview(db, user);
-  const zones = await knownZones(db);
+  const { zones, subZones } = await knownZones(db);
   if (user.role === 'TECHNICIAN') {
     const rows = await loadRows(db, 'WHERE r.reporter_id=$1::uuid', [user.id], 100);
     // The form defaults to the technician's own zone.
-    const [own] = await db.query<{ zone: string }>('SELECT zone FROM fnet_fuel_technicians WHERE user_id=$1::uuid', [user.id]);
-    return { rows, canReview: false, zones, ownZone: own?.zone ?? '' };
+    const [own] = await db.query<{ zone: string; sub_zone: string }>('SELECT zone,sub_zone FROM fnet_fuel_technicians WHERE user_id=$1::uuid', [user.id]);
+    return { rows, canReview: false, zones, subZones, ownZone: own?.zone ?? '', ownSubZone: own?.sub_zone ?? '' };
   }
   if (!reviewer && user.role !== 'MANAGER') throw new FuelReportError('FORBIDDEN', 403);
   const where: string[] = [], values: unknown[] = [];
   if (f.status !== 'TODAS') { values.push(f.status); where.push(`r.status=$${values.length}`); }
   if (f.zone) { values.push(f.zone); where.push(`r.zone=$${values.length}`); }
+  if (f.subZone) { values.push(f.subZone); where.push(`r.sub_zone=$${values.length}`); }
   if (f.from) { values.push(`${f.from}T00:00:00${AR_OFFSET}`); where.push(`r.loaded_at >= $${values.length}::timestamptz`); }
   if (f.to) { values.push(`${f.to}T00:00:00${AR_OFFSET}`); where.push(`r.loaded_at < ($${values.length}::timestamptz + interval '1 day')`); }
   const rows = await loadRows(db, where.length ? `WHERE ${where.join(' AND ')}` : '', values);
-  return { rows, canReview: reviewer, zones, ownZone: '' };
+  return { rows, canReview: reviewer, zones, subZones, ownZone: '', ownSubZone: '' };
 }
 
 /** All callers must wrap this operation in one transaction. */
@@ -201,30 +223,30 @@ export async function fuelReportFile(db: FuelDb, user: User, id: string) {
 export async function fuelPhotoExport(db: FuelDb, user: User, since: string | null) {
   if (!(await canReview(db, user))) throw new FuelReportError('FORBIDDEN', 403);
   const from = since ? z.string().datetime({ offset: true }).parse(since) : '1970-01-01T00:00:00Z';
-  const rows = await db.query<{ id: string; file_name: string; loaded_at: string | Date; created_at: string | Date; status: FuelStatus; zone: string }>(
-    `SELECT f.id,f.file_name,r.loaded_at,f.created_at,r.status,r.zone FROM fnet_fuel_report_files f JOIN fnet_fuel_reports r ON r.id=f.report_id
+  const rows = await db.query<{ id: string; file_name: string; loaded_at: string | Date; created_at: string | Date; status: FuelStatus; zone: string; sub_zone: string }>(
+    `SELECT f.id,f.file_name,r.loaded_at,f.created_at,r.status,r.zone,r.sub_zone FROM fnet_fuel_report_files f JOIN fnet_fuel_reports r ON r.id=f.report_id
      WHERE r.status<>'ANULADA' AND f.created_at > $1::timestamptz ORDER BY f.created_at LIMIT 1000`, [from]);
-  return rows.map(r => ({ id: r.id, fileName: r.file_name, folder: monthFolder(localStamp(r.loaded_at)), zone: r.zone, status: r.status, uploadedAt: iso(r.created_at)! }));
+  return rows.map(r => ({ id: r.id, fileName: r.file_name, folder: monthFolder(localStamp(r.loaded_at)), zone: r.zone, subZone: r.sub_zone, status: r.status, uploadedAt: iso(r.created_at)! }));
 }
 
 export async function listFuelTechnicians(db: FuelDb, user: User) {
   if (!user.active || user.role !== 'ADMIN') throw new FuelReportError('FORBIDDEN', 403);
-  return db.query<{ id: string; name: string; email: string; active: boolean; zone: string }>(
-    'SELECT u.id,u.name,u.email,u.active,t.zone FROM fnet_fuel_technicians t JOIN app_users u ON u.id=t.user_id ORDER BY t.zone,u.name');
+  return db.query<{ id: string; name: string; email: string; active: boolean; zone: string; subZone: string }>(
+    'SELECT u.id,u.name,u.email,u.active,t.zone,t.sub_zone AS "subZone" FROM fnet_fuel_technicians t JOIN app_users u ON u.id=t.user_id ORDER BY t.zone,t.sub_zone,u.name');
 }
 /** All callers must wrap this operation in one transaction; the password is hashed by the caller. */
-export async function saveFuelTechnician(db: FuelDb, user: User, input: { action: 'create'; email: string; name: string; zone: string; passwordHash: string } | { action: 'update'; userId: string; zone: string; active: boolean }) {
+export async function saveFuelTechnician(db: FuelDb, user: User, input: { action: 'create'; email: string; name: string; zone: string; subZone?: string; passwordHash: string } | { action: 'update'; userId: string; zone: string; subZone?: string; active: boolean }) {
   if (!user.active || user.role !== 'ADMIN') throw new FuelReportError('FORBIDDEN', 403);
   if (input.action === 'create') {
     if ((await db.query('SELECT 1 FROM app_users WHERE email=$1', [input.email])).length) throw new FuelReportError('EMAIL_IN_USE', 409);
     const id = randomUUID();
     await db.query('INSERT INTO app_users(id,email,name,password_hash,role,active,updated_at) VALUES($1::uuid,$2,$3,$4,\'TECHNICIAN\',true,CURRENT_TIMESTAMP) RETURNING id', [id, input.email, input.name, input.passwordHash]);
-    await db.query('INSERT INTO fnet_fuel_technicians(user_id,zone,created_by) VALUES($1::uuid,$2,$3::uuid) RETURNING user_id', [id, input.zone, user.id]);
+    await db.query('INSERT INTO fnet_fuel_technicians(user_id,zone,sub_zone,created_by) VALUES($1::uuid,$2,$3,$4::uuid) RETURNING user_id', [id, input.zone, input.subZone ?? '', user.id]);
     return { id };
   }
   const [tech] = await db.query<{ user_id: string }>('SELECT user_id FROM fnet_fuel_technicians WHERE user_id=$1::uuid FOR UPDATE', [input.userId]);
   if (!tech) throw new FuelReportError('NOT_FOUND', 404);
-  await db.query('UPDATE fnet_fuel_technicians SET zone=$2,updated_at=CURRENT_TIMESTAMP WHERE user_id=$1::uuid RETURNING user_id', [input.userId, input.zone]);
+  await db.query('UPDATE fnet_fuel_technicians SET zone=$2,sub_zone=$3,updated_at=CURRENT_TIMESTAMP WHERE user_id=$1::uuid RETURNING user_id', [input.userId, input.zone, input.subZone ?? '']);
   await db.query('UPDATE app_users SET active=$2,updated_at=CURRENT_TIMESTAMP WHERE id=$1::uuid AND role=\'TECHNICIAN\' RETURNING id', [input.userId, input.active]);
   if (!input.active) await db.query('DELETE FROM app_sessions WHERE user_id=$1::uuid RETURNING id', [input.userId]);
   return { id: input.userId };

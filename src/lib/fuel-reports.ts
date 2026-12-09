@@ -34,6 +34,7 @@ export function normalizeSiteCode(value: string) {
 export const fuelReportInputSchema = z.object({
   requestId: z.string().uuid(),
   zone: clean(80).min(1),
+  subZone: clean(80).default(''),
   loadedAt: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/, 'Fecha y hora inválidas'),
   station: clean(160).min(1),
   fuel: z.enum(FUEL_TYPES),
@@ -67,13 +68,13 @@ export const fuelReviewSchema = z.object({
 });
 
 export const fuelTechnicianSchema = z.discriminatedUnion('action', [
-  z.object({ action: z.literal('create'), email: z.string().trim().email().max(320).transform(s => s.toLowerCase()), name: clean(200).min(1), zone: clean(80).min(1), password: z.string().min(12).max(72).refine(s => new TextEncoder().encode(s).length <= 72) }).strict(),
-  z.object({ action: z.literal('update'), userId: z.string().uuid(), zone: clean(80).min(1), active: z.boolean() }).strict(),
+  z.object({ action: z.literal('create'), email: z.string().trim().email().max(320).transform(s => s.toLowerCase()), name: clean(200).min(1), zone: clean(80).min(1), subZone: clean(80).default(''), password: z.string().min(12).max(72).refine(s => new TextEncoder().encode(s).length <= 72) }).strict(),
+  z.object({ action: z.literal('update'), userId: z.string().uuid(), zone: clean(80).min(1), subZone: clean(80).default(''), active: z.boolean() }).strict(),
 ]);
 
 export type FuelReportFile = { id: string; kind: 'TICKET' | 'EXTRA'; fileName: string };
 export type FuelReportRow = {
-  id: string; version: number; status: FuelStatus; zone: string; loadedAt: string; station: string;
+  id: string; version: number; status: FuelStatus; zone: string; subZone: string; loadedAt: string; station: string;
   fuel: typeof FUEL_TYPES[number]; liters: number; operation: typeof FUEL_OPERATIONS[number];
   siteCode: string | null; siteName: string | null; vehiclePlate: string | null; odometerKm: number | null;
   payment: typeof FUEL_PAYMENTS[number]; ticketNumber: string | null; sytexForm: string | null; notes: string;

@@ -14,9 +14,12 @@ describe("Railway application database preparation", () => {
     const migrations = readAppMigrations();
     const subzone = migrations.find(({ name }) => name === "20261204_add_guard_subzones");
     expect(subzone?.tables).toEqual([{ name: "ops_guard_crews", columns: ["sub_zone"] }]);
-    const createMigrations = migrations.filter(migration => migration !== subzone);
+    const fuelSubzone = migrations.find(({ name }) => name === "20261210_add_fuel_subzones");
+    expect(fuelSubzone?.tables).toEqual([{ name: "fnet_fuel_reports", columns: ["sub_zone"] }, { name: "fnet_fuel_technicians", columns: ["sub_zone"] }]);
+    const createMigrations = migrations.filter(migration => migration !== subzone && migration !== fuelSubzone);
     expect(createMigrations.flatMap((migration) => migration.tables.map((table) => table.name)).sort()).toEqual([
       "fnet_audit_people", "fnet_audit_records", "fnet_audit_files",
+      "fnet_fuel_technicians", "fnet_fuel_reports", "fnet_fuel_report_files", "fnet_fuel_report_events",
       "ops_guard_crews", "ops_guard_crew_changes",
       "fnet_mendel_zone_expenses", "fnet_mendel_zone_access", "fnet_mendel_zone_decisions",
       "app_login_attempts", "app_sessions", "app_users", "mendel_form_references",

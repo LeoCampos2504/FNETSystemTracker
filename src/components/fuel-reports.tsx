@@ -55,8 +55,8 @@ const fmtDate = (v: string) => `${v.slice(8, 10)}/${v.slice(5, 7)}/${v.slice(0, 
 const photoUrl = (id: string) => `/api/cargas/archivo?id=${id}`;
 
 type Photo = { blob: Blob; url: string };
-type FormState = { zone: string; loadedAt: string; station: string; fuel: string; liters: string; operation: 'GENERADOR' | 'VEHICULO' | 'BIDON'; siteCode: string; siteName: string; vehiclePlate: string; odometerKm: string; payment: string; ticketNumber: string; sytexForm: string; notes: string };
-const emptyForm = (zone: string): FormState => ({ zone, loadedAt: nowLocal(), station: '', fuel: 'DIESEL_500', liters: '', operation: 'GENERADOR', siteCode: '', siteName: '', vehiclePlate: '', odometerKm: '', payment: 'YPF_RUTA', ticketNumber: '', sytexForm: '', notes: '' });
+type FormState = { zone: string; subZone: string; loadedAt: string; station: string; fuel: string; liters: string; operation: 'GENERADOR' | 'VEHICULO' | 'BIDON'; siteCode: string; siteName: string; vehiclePlate: string; odometerKm: string; payment: string; ticketNumber: string; sytexForm: string; notes: string };
+const emptyForm = (zone: string, subZone = ''): FormState => ({ zone, subZone, loadedAt: nowLocal(), station: '', fuel: 'DIESEL_500', liters: '', operation: 'GENERADOR', siteCode: '', siteName: '', vehiclePlate: '', odometerKm: '', payment: 'YPF_RUTA', ticketNumber: '', sytexForm: '', notes: '' });
 
 function PhotoPicker({ label, photos, max, onAdd, onRemove }: { label: string; photos: Photo[]; max: number; onAdd: (files: File[]) => void; onRemove: (i: number) => void }) {
   const camera = useRef<HTMLInputElement>(null), gallery = useRef<HTMLInputElement>(null);
@@ -79,8 +79,16 @@ function ZoneSelect({ zones, value, onChange, name }: { zones: string[]; value?:
   return <select name={name} {...props} onChange={e => onChange?.(e.target.value)} required><option value="" disabled>Elegí la zona</option>{options.map(z => <option key={z} value={z}>{z}</option>)}</select>;
 }
 
-function LoadForm({ zones, ownZone, onSaved }: { zones: string[]; ownZone: string; onSaved: () => void }) {
-  const [form, setForm] = useState<FormState>(() => emptyForm(ownZone));
+type SubZones = Record<string, string[]>;
+/** Sub-zone select for the chosen zone; hidden when Sytex gives that zone no sub-zones. */
+function SubZoneSelect({ subZones, zone, value, onChange, label = 'Subzona', emptyLabel = 'Sin subzona' }: { subZones: SubZones; zone: string; value: string; onChange: (subZone: string) => void; label?: string; emptyLabel?: string }) {
+  const list = subZones[zone] ?? [], options = value && !list.includes(value) ? [value, ...list] : list;
+  if (!options.length) return null;
+  return <label>{label}<select value={value} onChange={e => onChange(e.target.value)}><option value="">{emptyLabel}</option>{options.map(z => <option key={z} value={z}>{z}</option>)}</select></label>;
+}
+
+function LoadForm({ zones, subZones, ownZone, ownSubZone, onSaved }: { zones: string[]; subZones: SubZones; ownZone: string; ownSubZone: string; onSaved: () => void }) {
+  const [form, setForm] = useState<FormState>(() => emptyForm(ownZone, ownSubZone));
   const [requestId, setRequestId] = useState(() => crypto.randomUUID());
   const [ticket, setTicket] = useState<Photo[]>([]), [extras, setExtras] = useState<Photo[]>([]);
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [fields, setFields] = useState<Record<string, string>>({}), [notice, setNotice] = useState('');
@@ -96,7 +104,7 @@ function LoadForm({ zones, ownZone, onSaved }: { zones: string[]; ownZone: strin
     e.preventDefault(); setError(''); setNotice(''); setFields({});
     if (!ticket.length) { setError(messages.TICKET_PHOTO_REQUIRED); return; }
     const data = {
-      requestId, zone: form.zone, loadedAt: form.loadedAt, station: form.station, fuel: form.fuel, liters: Number(form.liters.replace(',', '.')),
+      requestId, zone: form.zone, subZone: form.subZone, loadedAt: form.loadedAt, station: form.station, fuel: form.fuel, liters: Number(form.liters.replace(',', '.')),
       operation: form.operation, siteCode: form.siteCode || null, siteName: form.siteName || null, vehiclePlate: form.operation === 'VEHICULO' ? form.vehiclePlate || null : null,
       odometerKm: form.operation === 'VEHICULO' && form.odometerKm ? Number(form.odometerKm.replace(/\D/g, '')) : null, payment: form.payment,
       ticketNumber: form.ticketNumber || null, sytexForm: form.sytexForm || null, notes: form.notes,
@@ -109,7 +117,7 @@ function LoadForm({ zones, ownZone, onSaved }: { zones: string[]; ownZone: strin
     try {
       await call('/api/cargas', { method: 'POST', body });
       [...ticket, ...extras].forEach(p => URL.revokeObjectURL(p.url));
-      setTicket([]); setExtras([]); setForm(emptyForm(form.zone)); setRequestId(crypto.randomUUID());
+      setTicket([]); setExtras([]); setForm(emptyForm(form.zone, form.subZone)); setRequestId(crypto.randomUUID());
       setNotice('Carga enviada. Coordinación la va a revisar; podés seguirla en "Mis cargas".');
       window.scrollTo({ top: 0, behavior: 'smooth' });
       onSaved();
@@ -144,7 +152,8 @@ function LoadForm({ zones, ownZone, onSaved }: { zones: string[]; ownZone: strin
       <label>Medio de pago<select value={form.payment} onChange={set('payment')}>{FUEL_PAYMENTS.map(p => <option key={p} value={p}>{fuelPaymentLabels[p]}</option>)}</select></label>
       <label className={s.full}>Estación de servicio<input value={form.station} onChange={set('station')} required placeholder="YPF Machaca Güemes" />{fieldError('station')}</label>
       <label>N° de ticket <small>Evita cargas repetidas</small><input value={form.ticketNumber} onChange={set('ticketNumber')} />{fieldError('ticketNumber')}</label>
-      <label>Zona<ZoneSelect zones={zones} value={form.zone} onChange={zone => setForm(f => ({ ...f, zone }))} />{fieldError('zone')}</label>
+      <label>Zona<ZoneSelect zones={zones} value={form.zone} onChange={zone => setForm(f => ({ ...f, zone, subZone: '' }))} />{fieldError('zone')}</label>
+      <SubZoneSelect subZones={subZones} zone={form.zone} value={form.subZone} onChange={subZone => setForm(f => ({ ...f, subZone }))} />
       <label>Formulario Sytex <small>Opcional, FO-26-123456</small><input value={form.sytexForm} onChange={set('sytexForm')} autoCapitalize="characters" />{fieldError('sytexForm')}</label>
       <label className={s.full}>Observaciones <small>Opcional</small><textarea rows={2} value={form.notes} onChange={set('notes')} maxLength={1000} /></label>
       <div className={s.full}><span className={s.hint}>Fotos adicionales (opcional): tablero, tanque, nivel antes y después.</span>
@@ -170,7 +179,7 @@ function LoadCard({ row, reviewer, mine, onChange }: { row: FuelReportRow; revie
       <div className={s.cardHead}><div><strong>{row.liters.toLocaleString('es-AR')} L · {fuelOperationLabels[row.operation]}</strong><div className={s.hint}>{target}</div></div><span className={s.badge} data-status={row.status}>{fuelStatusLabels[row.status]}</span></div>
       <div className={s.facts}>
         <span><b>{fmtDate(row.loadedAt)}</b></span><span>{row.station}</span><span>{fuelTypeLabels[row.fuel]}</span><span>{fuelPaymentLabels[row.payment]}</span>
-        {row.ticketNumber && <span>Ticket <b>{row.ticketNumber}</b></span>}{row.sytexForm && <span><b>{row.sytexForm}</b></span>}<span>Zona <b>{row.zone}</b></span>
+        {row.ticketNumber && <span>Ticket <b>{row.ticketNumber}</b></span>}{row.sytexForm && <span><b>{row.sytexForm}</b></span>}<span>Zona <b>{row.zone}{row.subZone ? ` · ${row.subZone}` : ''}</b></span>
         {!mine && <span>Técnico <b>{row.reporter}</b></span>}
       </div>
       {row.kmWarning && <span className={s.badge} data-tone="alert">Kilometraje menor o igual a la carga anterior ({row.previousKm?.toLocaleString('es-AR')} km)</span>}
@@ -192,19 +201,20 @@ function LoadCard({ row, reviewer, mine, onChange }: { row: FuelReportRow; revie
   </article>;
 }
 
-type TechRow = { id: string; name: string; email: string; active: boolean; zone: string };
-function TechnicianAccounts({ zones }: { zones: string[] }) {
+type TechRow = { id: string; name: string; email: string; active: boolean; zone: string; subZone: string };
+function TechnicianAccounts({ zones, subZones }: { zones: string[]; subZones: SubZones }) {
+  const [newZone, setNewZone] = useState(''), [newSubZone, setNewSubZone] = useState('');
   const [rows, setRows] = useState<TechRow[]>([]), [error, setError] = useState(''), [notice, setNotice] = useState(''), [busy, setBusy] = useState(false);
   const load = useCallback(() => call<{ technicians: TechRow[] }>('/api/cargas/tecnicos').then(r => setRows(r.technicians)).catch(e => setError(e.message)), []);
   useEffect(() => { void load(); }, [load]);
   async function create(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault(); const form = e.currentTarget, f = new FormData(form); setBusy(true); setError(''); setNotice('');
-    try { await postJson('/api/cargas/tecnicos', { action: 'create', name: f.get('name'), email: f.get('email'), zone: f.get('zone'), password: f.get('password') }); form.reset(); setNotice('Cuenta creada. Pasale al técnico el correo y la contraseña por un canal privado.'); void load(); }
+    try { await postJson('/api/cargas/tecnicos', { action: 'create', name: f.get('name'), email: f.get('email'), zone: newZone, subZone: newSubZone, password: f.get('password') }); form.reset(); setNewZone(''); setNewSubZone(''); setNotice('Cuenta creada. Pasale al técnico el correo y la contraseña por un canal privado.'); void load(); }
     catch (err) { setError((err as Error).message); } finally { setBusy(false); }
   }
   async function update(row: TechRow, patch: Partial<TechRow>) {
     setBusy(true); setError('');
-    try { await postJson('/api/cargas/tecnicos', { action: 'update', userId: row.id, zone: patch.zone ?? row.zone, active: patch.active ?? row.active }); void load(); }
+    try { await postJson('/api/cargas/tecnicos', { action: 'update', userId: row.id, zone: patch.zone ?? row.zone, subZone: patch.subZone ?? (patch.zone && patch.zone !== row.zone ? '' : row.subZone), active: patch.active ?? row.active }); void load(); }
     catch (err) { setError((err as Error).message); } finally { setBusy(false); }
   }
   return <>
@@ -214,7 +224,8 @@ function TechnicianAccounts({ zones }: { zones: string[] }) {
       <div className={s.grid}>
         <label>Nombre y apellido<input name="name" required maxLength={200} /></label>
         <label>Correo<input name="email" type="email" required maxLength={320} /></label>
-        <label>Zona<ZoneSelect zones={zones} name="zone" /></label>
+        <label>Zona<ZoneSelect zones={zones} value={newZone} onChange={zone => { setNewZone(zone); setNewSubZone(''); }} /></label>
+        <SubZoneSelect subZones={subZones} zone={newZone} value={newSubZone} onChange={setNewSubZone} />
         <label>Contraseña inicial <small>Mínimo 12 caracteres</small><input name="password" type="text" required minLength={12} maxLength={72} autoComplete="new-password" /></label>
       </div>
       <div className={s.submitRow}><button className={s.primary} disabled={busy}><UserPlus size={16} /> Crear cuenta</button></div>
@@ -222,20 +233,20 @@ function TechnicianAccounts({ zones }: { zones: string[] }) {
     </form>
     <section className={s.panel}>
       <h2>Técnicos habilitados</h2>
-      {!rows.length ? <p className={s.empty}>Todavía no hay cuentas de técnicos.</p> : <div style={{ overflowX: 'auto' }}><table className={s.table}><thead><tr><th>Técnico</th><th>Correo</th><th>Zona</th><th>Estado</th><th /></tr></thead><tbody>
-        {rows.map(r => <tr key={r.id}><td>{r.name}</td><td>{r.email}</td><td><ZoneSelect zones={zones} value={r.zone} onChange={zone => { if (zone !== r.zone) void update(r, { zone }); }} /></td><td>{r.active ? 'Activo' : 'Deshabilitado'}</td>
+      {!rows.length ? <p className={s.empty}>Todavía no hay cuentas de técnicos.</p> : <div style={{ overflowX: 'auto' }}><table className={s.table}><thead><tr><th>Técnico</th><th>Correo</th><th>Zona</th><th>Subzona</th><th>Estado</th><th /></tr></thead><tbody>
+        {rows.map(r => <tr key={r.id}><td>{r.name}</td><td>{r.email}</td><td><ZoneSelect zones={zones} value={r.zone} onChange={zone => { if (zone !== r.zone) void update(r, { zone }); }} /></td><td>{(subZones[r.zone]?.length || r.subZone) ? <SubZoneSelect label="" subZones={subZones} zone={r.zone} value={r.subZone} onChange={subZone => { if (subZone !== r.subZone) void update(r, { subZone }); }} /> : '—'}</td><td>{r.active ? 'Activo' : 'Deshabilitado'}</td>
           <td><button disabled={busy} className={r.active ? s.danger : undefined} onClick={() => update(r, { active: !r.active })}>{r.active ? 'Deshabilitar' : 'Habilitar'}</button></td></tr>)}
       </tbody></table></div>}
     </section>
   </>;
 }
 
-type ListResponse = { rows: FuelReportRow[]; canReview: boolean; zones: string[]; ownZone: string };
+type ListResponse = { rows: FuelReportRow[]; canReview: boolean; zones: string[]; subZones: SubZones; ownZone: string; ownSubZone: string };
 export function FuelReports({ userName, role }: { userName: string; role: string }) {
   const technician = role === 'TECHNICIAN';
   const [tab, setTab] = useState<'cargar' | 'mias' | 'bandeja' | 'tecnicos'>(technician ? 'cargar' : 'bandeja');
-  const [data, setData] = useState<ListResponse>({ rows: [], canReview: false, zones: [], ownZone: '' });
-  const [filters, setFilters] = useState({ estado: 'PENDIENTE', zona: '' });
+  const [data, setData] = useState<ListResponse>({ rows: [], canReview: false, zones: [], subZones: {}, ownZone: '', ownSubZone: '' });
+  const [filters, setFilters] = useState({ estado: 'PENDIENTE', zona: '', subzona: '' });
   const range = useDateRange();
   const [revision, setRevision] = useState(0), [loaded, setLoaded] = useState(''), [error, setError] = useState('');
   const query = technician ? '' : `?${new URLSearchParams(Object.entries({ ...filters, desde: range.from, hasta: range.to }).filter(([, v]) => v)).toString()}`;
@@ -263,12 +274,13 @@ export function FuelReports({ userName, role }: { userName: string; role: string
       {role === 'ADMIN' && <button aria-pressed={tab === 'tecnicos'} onClick={() => setTab('tecnicos')}>Cuentas de técnicos</button>}
     </nav>
     {error && <div className={s.error}>{error}</div>}
-    {tab === 'cargar' && <LoadForm key={data.ownZone} zones={data.zones} ownZone={data.ownZone} onSaved={load} />}
+    {tab === 'cargar' && <LoadForm key={`${data.ownZone}|${data.ownSubZone}`} zones={data.zones} subZones={data.subZones} ownZone={data.ownZone} ownSubZone={data.ownSubZone} onSaved={load} />}
     {tab === 'mias' && <section className={s.cards}>{loading ? <p className={s.empty}>Cargando…</p> : data.rows.length ? data.rows.map(r => <LoadCard key={r.id} row={r} reviewer={false} mine onChange={load} />) : <p className={s.empty}>Todavía no registraste cargas.</p>}</section>}
     {tab === 'bandeja' && <>
       <section className={s.panel}><div className={s.filters}>
         <label>Estado<select value={filters.estado} onChange={e => setFilters(f => ({ ...f, estado: e.target.value }))}><option value="PENDIENTE">Pendientes</option><option value="OBSERVADA">Observadas</option><option value="OK">Revisadas OK</option><option value="ANULADA">Anuladas</option><option value="TODAS">Todas</option></select></label>
-        <label>Zona<select value={filters.zona} onChange={e => setFilters(f => ({ ...f, zona: e.target.value }))}><option value="">Todas</option>{data.zones.map(z => <option key={z} value={z}>{z}</option>)}</select></label>
+        <label>Zona<select value={filters.zona} onChange={e => setFilters(f => ({ ...f, zona: e.target.value, subzona: '' }))}><option value="">Todas</option>{data.zones.map(z => <option key={z} value={z}>{z}</option>)}</select></label>
+        {filters.zona && <SubZoneSelect subZones={data.subZones} zone={filters.zona} value={filters.subzona} emptyLabel="Todas" onChange={subzona => setFilters(f => ({ ...f, subzona }))} />}
         <div className={s.dateFilter}><DateRangeFilter label="Fecha de carga" hint="Elegí un día, un rango o un mes" /></div>
         <button onClick={load} disabled={loading}><RefreshCw size={15} /> Actualizar</button>
       </div></section>
@@ -278,6 +290,6 @@ export function FuelReports({ userName, role }: { userName: string; role: string
       </div>
       <section className={s.cards}>{loading ? <p className={s.empty}>Cargando…</p> : data.rows.length ? data.rows.map(r => <LoadCard key={r.id} row={r} reviewer={data.canReview} mine={false} onChange={load} />) : <p className={s.empty}>No hay cargas con estos filtros.</p>}</section>
     </>}
-    {tab === 'tecnicos' && role === 'ADMIN' && <TechnicianAccounts zones={data.zones} />}
+    {tab === 'tecnicos' && role === 'ADMIN' && <TechnicianAccounts zones={data.zones} subZones={data.subZones} />}
   </main>;
 }

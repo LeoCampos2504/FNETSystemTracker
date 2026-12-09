@@ -1,0 +1,4 @@
+ALTER TABLE "fnet_fuel_reports"
+  ADD COLUMN IF NOT EXISTS "sub_zone" VARCHAR(80) NOT NULL DEFAULT '';
+ALTER TABLE "fnet_fuel_technicians"
+  ADD COLUMN IF NOT EXISTS "sub_zone" VARCHAR(80) NOT NULL DEFAULT '';
