@@ -162,7 +162,7 @@ export function SiteControlView() {
             !intra.data ? 'Consultando el listado de Intra…' : !intra.data.report ? 'Todavía no hay un listado de Intra guardado.' :
             `${Object.keys(intra.data.links).length} movimientos vinculados a una carga · ${Object.keys(intra.data.formEvidence ?? {}).length} con factura encontrada en el FO y carga por revisar · ${intra.data.report.rows.length} movimientos de combustible en el listado`}</p>
         </>}
-        {fuel.some(f=>f.possibleDuplicate)&&<p className={s.note} role="status">Hay distintas evidencias para un mismo formulario sin coincidencia exacta. Se conservan para revisión; el total puede incluir duplicados. Revisalos antes de marcar OK.</p>}
+        {fuel.some(f=>f.possibleDuplicate)&&<p className={s.note} role="status">Hay cargas que pueden estar repetidas: distintas evidencias en un mismo formulario, o la misma carga (sitio, litros y horómetro) informada en otro formulario. Se conservan para revisión; el total puede incluir duplicados. Revisalas antes de marcar OK.</p>}
         <FuelLoads rows={fuel} onOpen={setOpen} onToggle={toggleFuel} onRecoverDate={zones.data?.admin ? recoverFuelDate : undefined} savingId={savingId} intra={zones.data?.admin ? intra : undefined} />
         {zones.data?.admin && data && <><FuelInvoiceStock intra={intra} zones={selectedZones(chosen.places)}/><IntraStockControl fuelRevision={data.fuel} /></>}
       </>}

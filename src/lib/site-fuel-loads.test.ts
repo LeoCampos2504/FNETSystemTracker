@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { SiteFuelLoad } from "@/contracts/operations";
-import { dropRepeatedSourceCopies, fuelInDateRange, reconcileFuelLoads, reviewedFuelByOperation } from "./site-fuel-loads";
+import { dropRepeatedSourceCopies, flagRepeatedAcrossForms, fuelInDateRange, reconcileFuelLoads, reviewedFuelByOperation } from "./site-fuel-loads";
 const load=(id:string,changes:Partial<SiteFuelLoad>={}):SiteFuelLoad=>({id,formCode:"FO-26-000001",siteCode:"ST00001",siteName:"Sitio de prueba",project:"NON - MPC",date:"2026-11-01T11:00:00Z",liters:40,fuel:null,levelBefore:"30",levelAfter:"70",hourmeter:"120",origin:"PREVENTIVO",source:"Sytex",link:null,...changes});
 describe("fuel events, never site totals",()=>{
   it("keeps all dates at the same site across preventive, corrective and other forms",()=>{
@@ -34,6 +34,21 @@ describe("fuel events, never site totals",()=>{
   it("keeps n8n loads that differ from Sytex in liters, horómetro, site or day",()=>{
     const rows=[load("s"),load("a",{source:"n8n",liters:41}),load("b",{source:"n8n",hourmeter:"121"}),load("c",{source:"n8n",siteCode:"ST00002"}),load("d",{source:"n8n",date:"2026-11-05T11:00:00Z"})];
     expect(dropRepeatedSourceCopies(rows)).toHaveLength(5);
+  });
+  it("marks the later form that repeats a load of another form (same site, liters and horómetro)",()=>{
+    const first=load("a",{formCode:"FO-26-582867",date:"2026-09-16T19:12:00Z",liters:140,hourmeter:"42.3",levelBefore:"-1",levelAfter:"100"});
+    const again=load("b",{formCode:"FO-26-615661",date:"2026-09-28T19:26:00Z",liters:140,hourmeter:"42,30",levelBefore:"-1",levelAfter:"100"});
+    const rows=flagRepeatedAcrossForms([again,first]);
+    expect(rows.find(r=>r.id==="b")?.possibleDuplicate).toBe(true);
+    expect(rows.find(r=>r.id==="a")?.possibleDuplicate).toBeFalsy();
+  });
+  it("does not mark loads without horómetro, with another horómetro, levels or site",()=>{
+    const first=load("a",{formCode:"FO-26-000001",hourmeter:"42.3"});
+    const rows=flagRepeatedAcrossForms([first,
+      load("b",{formCode:"FO-26-000002",hourmeter:null}),load("c",{formCode:"FO-26-000003",hourmeter:"0"}),
+      load("d",{formCode:"FO-26-000004",hourmeter:"43"}),load("e",{formCode:"FO-26-000005",hourmeter:"42.3",levelAfter:"90"}),
+      load("f",{formCode:"FO-26-000006",hourmeter:"42.3",siteCode:"ST00002"})]);
+    expect(rows.filter(r=>r.possibleDuplicate)).toHaveLength(0);
   });
   it("filters instant dates in Argentina and includes undated events when no dates are selected",()=>{
     expect(fuelInDateRange("2026-11-02T01:30:00Z",{from:"2026-11-01",to:"2026-11-01"})).toBe(true);

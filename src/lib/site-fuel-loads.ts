@@ -74,6 +74,32 @@ export function dropRepeatedSourceCopies(rows: SiteFuelLoad[]): SiteFuelLoad[] {
   return dropped.size ? flagPossibleDuplicates(rows.filter((row) => !dropped.has(row.id))) : rows;
 }
 
+/**
+ * A technician may report the same load again in another form (BAS: FO-26-615661 repeats FO-26-582867: same site,
+ * 140 L, horómetro 42.3, levels -1 → 100, twelve days later). With the same site, liters and horómetro the generator
+ * did not run in between, so the later form is marked as a possible repeat: it asks for review and is not counted as
+ * pending to download. The first report stays as it is. Without a horómetro nothing is inferred.
+ */
+export function flagRepeatedAcrossForms(rows: SiteFuelLoad[]): SiteFuelLoad[] {
+  const meterOf = (row: SiteFuelLoad) => { const value = measure(row.hourmeter); return value && Number(value) > 0 ? String(Number(value)) : null; };
+  const groups = new Map<string, SiteFuelLoad[]>();
+  for (const row of rows) {
+    const meter = meterOf(row);
+    if (!meter || row.liters === null || row.liters <= 0) continue;
+    const key = JSON.stringify([siteCodeKey(row.siteCode), Math.round(row.liters * 1000), meter]);
+    groups.set(key, [...(groups.get(key) ?? []), row]);
+  }
+  const repeated = new Set<string>();
+  for (const group of groups.values()) {
+    if (new Set(group.map((row) => row.formCode)).size < 2) continue;
+    const ordered = [...group].sort((a, b) => (Number.isFinite(epoch(a.date)) ? epoch(a.date) : Infinity) - (Number.isFinite(epoch(b.date)) ? epoch(b.date) : Infinity) || a.formCode.localeCompare(b.formCode));
+    const first = ordered[0];
+    for (const row of ordered) if (row.formCode !== first.formCode
+      && sameMeasure(row.levelBefore, first.levelBefore) && sameMeasure(row.levelAfter, first.levelAfter)) repeated.add(row.id);
+  }
+  return repeated.size ? rows.map((row) => repeated.has(row.id) ? { ...row, possibleDuplicate: true } : row) : rows;
+}
+
 function flagPossibleDuplicates(kept: SiteFuelLoad[]): SiteFuelLoad[] {
   const byForm = new Map<string, SiteFuelLoad[]>();
   for (const row of kept) {

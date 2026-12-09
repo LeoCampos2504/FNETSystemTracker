@@ -3,7 +3,7 @@ import { allowedProject, projectKey } from "@/server/operations-domain";
 import { getPrismaClient } from "@/server/prisma";
 import { catalog, yearlyMaintenance, type OperationsActor } from "./operations";
 import { operationalDateTimeToUtc } from "@/lib/operational-timezone";
-import { dropRepeatedSourceCopies, reconcileFuelLoads } from "@/lib/site-fuel-loads";
+import { dropRepeatedSourceCopies, flagRepeatedAcrossForms, reconcileFuelLoads } from "@/lib/site-fuel-loads";
 import { attachFuelReviews } from "./fuel-review";
 import { siteCodeKey } from '@/lib/filters';
 import { sytexFormLink } from '@/lib/intra-transactions';
@@ -265,8 +265,8 @@ export async function siteControl(actor: OperationsActor): Promise<SiteControl> 
   // A form cancelled in Sytex did not happen: its fuel must not add up as a load.
   const statusOfForm = new Map(c.tasks.map((t) => [t.code, t.status]));
   // Reviews first: a repeated n8n copy is dropped only after knowing which copy already has a confirmation.
-  const fuel = dropRepeatedSourceCopies(await attachFuelReviews(reconcileFuelLoads([...fromSytex, ...fromN8n, ...declared]
-    .filter((load) => visible(load.project) && !isCancelledForm(statusOfForm.get(load.formCode))))));
+  const fuel = flagRepeatedAcrossForms(dropRepeatedSourceCopies(await attachFuelReviews(reconcileFuelLoads([...fromSytex, ...fromN8n, ...declared]
+    .filter((load) => visible(load.project) && !isCancelledForm(statusOfForm.get(load.formCode)))))));
 
   const serviceDate = new Map(facts.filter((f) => f.kind === "SERVICE_GE").map((f) => [f.formCode, f.lastDate.toISOString().slice(0, 10)]));
   const reportedAt = new Map<string, string>();
