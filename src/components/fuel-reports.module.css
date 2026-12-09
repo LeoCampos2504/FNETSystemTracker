@@ -40,6 +40,12 @@
 .hint { color:#8492a7; font-size:12px; line-height:1.5; }
 .filters { display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:12px; align-items:end; }
 .dateFilter { min-width:0; display:flex; flex-direction:column; justify-content:flex-end; }
+.balances { background:white; border:1px solid #e0e7f1; border-radius:11px; padding:10px 14px; margin-bottom:16px; }
+.balances summary { cursor:pointer; font-weight:600; font-size:13px; }
+.balances table { width:100%; border-collapse:collapse; font-size:13px; margin-top:8px; }
+.balances th, .balances td { text-align:left; padding:6px 8px; border-top:1px solid #eef2f7; }
+.balances th { font-size:11px; color:#6b7c94; font-weight:600; }
+.balances td:nth-child(n+2), .balances th:nth-child(n+2) { text-align:right; }
 .summary { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px; margin-bottom:16px; }
 .summary div { background:white; border:1px solid #e0e7f1; border-radius:11px; padding:12px 14px; }
 .summary span { font-size:11px; color:#6b7c94; }

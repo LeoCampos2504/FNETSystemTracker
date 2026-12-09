@@ -85,6 +85,9 @@ export function sytexFuelState(declared: number | null, reported: number): Sytex
   return Math.abs(declared - reported) <= SYTEX_LITERS_TOLERANCE ? 'COINCIDE' : 'DIFIERE';
 }
 
+/** Per site: litres loaded in generator loads vs gas oil Sytex declares for the same period. Positive = fuel left over at the site. */
+export type SiteFuelBalance = { siteCode: string; siteName: string | null; loads: number; loaded: number; declared: number; balance: number };
+
 export type FuelReportRow = {
   id: string; version: number; status: FuelStatus; zone: string; subZone: string; loadedAt: string; station: string;
   fuel: typeof FUEL_TYPES[number]; liters: number; operation: typeof FUEL_OPERATIONS[number];

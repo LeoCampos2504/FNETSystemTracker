@@ -2,7 +2,7 @@
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Camera, CheckCircle2, Fuel, ImagePlus, LogOut, RefreshCw, Send, Truck, UserPlus, X, Zap, Package } from 'lucide-react';
-import { FUEL_PAYMENTS, FUEL_TYPES, fuelOperationLabels, fuelPaymentLabels, fuelStatusLabels, fuelTypeLabels, type FuelReportRow, type FuelStatus } from '@/lib/fuel-reports';
+import { FUEL_PAYMENTS, FUEL_TYPES, fuelOperationLabels, fuelPaymentLabels, fuelStatusLabels, fuelTypeLabels, type FuelReportRow, type FuelStatus, type SiteFuelBalance } from '@/lib/fuel-reports';
 import { DateRangeFilter, useDateRange } from './screen-filters';
 import s from './fuel-reports.module.css';
 
@@ -254,7 +254,19 @@ function TechnicianAccounts({ zones, subZones }: { zones: string[]; subZones: Su
   </>;
 }
 
-type ListResponse = { rows: FuelReportRow[]; canReview: boolean; zones: string[]; subZones: SubZones; ownZone: string; ownSubZone: string };
+type ListResponse = { rows: FuelReportRow[]; canReview: boolean; zones: string[]; subZones: SubZones; ownZone: string; ownSubZone: string; balances?: SiteFuelBalance[] };
+
+/** Litres loaded per site vs what Sytex declares: a leftover (positive) or a shortfall (negative), for the filtered period. */
+function SiteBalances({ balances }: { balances: SiteFuelBalance[] }) {
+  if (!balances.length) return null;
+  const fmt = (n: number) => n.toLocaleString('es-AR', { maximumFractionDigits: 2 });
+  return <details className={s.balances}>
+    <summary>Saldo por sitio ({balances.length})</summary>
+    <p className={s.hint}>Cargas de generador del período contra el gasoil que declara Sytex en esos sitios. Positivo: sobró combustible en el sitio; negativo: se usó más de lo que se cargó (stock anterior o BIM). Es una guía, no un error.</p>
+    <table><thead><tr><th>Sitio</th><th>Cargas</th><th>Cargado (L)</th><th>Sytex declara (L)</th><th>Saldo (L)</th></tr></thead>
+      <tbody>{balances.map(b => <tr key={b.siteCode}><td>{b.siteCode}{b.siteName ? ` · ${b.siteName}` : ''}</td><td>{b.loads}</td><td>{fmt(b.loaded)}</td><td>{fmt(b.declared)}</td><td><b>{b.balance > 0 ? '+' : ''}{fmt(b.balance)}</b></td></tr>)}</tbody></table>
+  </details>;
+}
 export function FuelReports({ userName, role }: { userName: string; role: string }) {
   const technician = role === 'TECHNICIAN';
   const [tab, setTab] = useState<'cargar' | 'mias' | 'bandeja' | 'tecnicos'>(technician ? 'cargar' : 'bandeja');
@@ -301,6 +313,7 @@ export function FuelReports({ userName, role }: { userName: string; role: string
         <div><span>Cargas</span><strong>{counts.total}</strong></div><div><span>Litros (sin anuladas)</span><strong>{counts.liters.toLocaleString('es-AR', { maximumFractionDigits: 2 })}</strong></div>
         <div><span>Observadas</span><strong>{counts.observed}</strong></div><div><span>Km para revisar</span><strong>{counts.km}</strong></div>
       </div>
+      {data.balances && <SiteBalances balances={data.balances} />}
       <section className={s.cards}>{loading ? <p className={s.empty}>Cargando…</p> : data.rows.length ? data.rows.map(r => <LoadCard key={r.id} row={r} reviewer={data.canReview} mine={false} onChange={load} />) : <p className={s.empty}>No hay cargas con estos filtros.</p>}</section>
     </>}
     {tab === 'tecnicos' && role === 'ADMIN' && <TechnicianAccounts zones={data.zones} subZones={data.subZones} />}

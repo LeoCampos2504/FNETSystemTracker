@@ -2,7 +2,9 @@ import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { User } from '@/contracts';
 import { fuelLoadsFromAnswers, type StoredAnswer } from '@/server/services/site-control';
-import { fuelPhotoName, fuelReportInputSchema, fuelReviewSchema, monthFolder, ticketKey, normalizeSiteCode, type FuelReportInput, sytexFuelState, type FuelReportRow, type FuelStatus, type SytexFuelCheck } from '@/lib/fuel-reports';
+import { fuelInDateRange } from '@/lib/site-fuel-loads';
+import { siteCodeKey } from '@/lib/filters';
+import { fuelPhotoName, fuelReportInputSchema, fuelReviewSchema, monthFolder, ticketKey, normalizeSiteCode, type FuelReportInput, sytexFuelState, type FuelReportRow, type FuelStatus, type SytexFuelCheck, type SiteFuelBalance } from '@/lib/fuel-reports';
 
 export class FuelReportError extends Error { constructor(public code: string, public status = 409) { super(code); } }
 export type FuelDb = { query<T>(sql: string, values?: unknown[]): Promise<T[]> };
@@ -223,6 +225,39 @@ async function knownZones(db: FuelDb) {
     ...Object.entries(CONFIRMED_SUBZONES).flatMap(([zone, list]) => list.map(sub_zone => ({ zone, sub_zone })))]);
   return { zones, subZones };
 }
+/**
+ * Litres loaded in generator loads against the gas oil Sytex declares for the same sites and period, by site.
+ * One form never matches one load (leftovers, BIM, two loads), but over a period the balance shows where fuel piles up or runs short.
+ */
+async function siteBalances(db: FuelDb, f: { zone?: string; subZone?: string; from?: string; to?: string }): Promise<SiteFuelBalance[]> {
+  const where = ["r.operation='GENERADOR'", "r.status<>'ANULADA'", 'r.site_code IS NOT NULL'], values: unknown[] = [];
+  if (f.zone) { values.push(f.zone); where.push('r.zone=$' + values.length); }
+  if (f.subZone) { values.push(f.subZone); where.push('r.sub_zone=$' + values.length); }
+  if (f.from) { values.push(f.from + 'T00:00:00' + AR_OFFSET); where.push('r.loaded_at >= $' + values.length + '::timestamptz'); }
+  if (f.to) { values.push(f.to + 'T00:00:00' + AR_OFFSET); where.push('r.loaded_at < ($' + values.length + "::timestamptz + interval '1 day')"); }
+  const loaded = await db.query<{ site_code: string; site_name: string | null; loads: number; liters: string }>(
+    'SELECT r.site_code, MAX(r.site_name) AS site_name, COUNT(*)::int AS loads, SUM(r.liters)::text AS liters FROM fnet_fuel_reports r WHERE ' + where.join(' AND ') + ' GROUP BY r.site_code', values);
+  if (!loaded.length) return [];
+  const keys = loaded.map(r => siteCodeKey(r.site_code));
+  const answers = await db.query<StoredAnswer>(`WITH latest AS (
+      SELECT a.form_code, MAX(m.imported_at) AS at FROM sytex_site_answers a JOIN sytex_supply_imports m ON m.id=a.import_id GROUP BY a.form_code)
+    SELECT a.form_code AS "formCode", a.site_code AS "siteCode", a.site_name AS "siteName", a.topic, a.grupo AS "groupName", a.indice AS position,
+      a.pregunta AS question, a.respuesta AS answer, a.reported_at AS "reportedAt"
+    FROM sytex_site_answers a JOIN sytex_supply_imports m ON m.id=a.import_id JOIN latest l ON l.form_code=a.form_code AND l.at=m.imported_at
+    WHERE upper(COALESCE(substring(a.site_code from '^[A-Za-z]+'), '') || ltrim(COALESCE(substring(a.site_code from '[0-9]+$'), ''), '0')) = ANY($1::text[])`, [keys]);
+  const range = { from: f.from ?? '', to: f.to ?? '' };
+  const declared = new Map<string, number>();
+  for (const load of fuelLoadsFromAnswers(answers)) {
+    if (!fuelInDateRange(load.date, range)) continue;
+    const key = siteCodeKey(load.siteCode.toUpperCase());
+    declared.set(key, (declared.get(key) ?? 0) + (load.liters ?? 0));
+  }
+  return loaded.map(r => {
+    const key = siteCodeKey(r.site_code), loadedLiters = Math.round(Number(r.liters) * 100) / 100, dec = Math.round((declared.get(key) ?? 0) * 100) / 100;
+    return { siteCode: r.site_code, siteName: r.site_name, loads: r.loads, loaded: loadedLiters, declared: dec, balance: Math.round((loadedLiters - dec) * 100) / 100 };
+  }).sort((a, b) => Math.abs(b.balance) - Math.abs(a.balance));
+}
+
 export async function listFuelReports(db: FuelDb, user: User, raw: Partial<z.infer<typeof filtersSchema>> = {}) {
   assertActive(user);
   const f = filtersSchema.parse(raw);
@@ -242,7 +277,7 @@ export async function listFuelReports(db: FuelDb, user: User, raw: Partial<z.inf
   if (f.from) { values.push(`${f.from}T00:00:00${AR_OFFSET}`); where.push(`r.loaded_at >= $${values.length}::timestamptz`); }
   if (f.to) { values.push(`${f.to}T00:00:00${AR_OFFSET}`); where.push(`r.loaded_at < ($${values.length}::timestamptz + interval '1 day')`); }
   const rows = await loadRows(db, where.length ? `WHERE ${where.join(' AND ')}` : '', values);
-  return { rows, canReview: reviewer, zones, subZones, ownZone: '', ownSubZone: '' };
+  return { rows, canReview: reviewer, zones, subZones, ownZone: '', ownSubZone: '', balances: await siteBalances(db, f) };
 }
 
 /** All callers must wrap this operation in one transaction. */

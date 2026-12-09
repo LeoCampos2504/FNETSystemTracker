@@ -42,7 +42,8 @@ beforeEach(async () => {
     INSERT INTO sytex_supply_import_items VALUES (1,'FO-26-200002','Gas oil',50),(2,'FO-26-200002','Gas oil',100),(2,'FO-26-200002','Filtro',2),(2,'FO-26-300003','Filtro',1);
     CREATE TABLE sytex_site_answers(import_id INT, form_code TEXT, site_code TEXT, site_name TEXT DEFAULT '', topic TEXT DEFAULT '', grupo TEXT DEFAULT '', indice TEXT DEFAULT '', pregunta TEXT DEFAULT '', respuesta TEXT DEFAULT '', reported_at TEXT DEFAULT '');
     INSERT INTO sytex_site_answers(import_id,form_code,site_code) VALUES (2,'FO-26-300003','ST00012');
-    INSERT INTO sytex_site_answers(import_id,form_code,site_code,topic,grupo,indice,pregunta,respuesta) VALUES (2,'FO-26-400004','ST00444','COMBUSTIBLE','Tanque','1','CANTIDAD DE LITROS DE COMBUSTIBLE CARGADOS','100');`);
+    INSERT INTO sytex_site_answers(import_id,form_code,site_code,topic,grupo,indice,pregunta,respuesta) VALUES (2,'FO-26-400004','ST00444','COMBUSTIBLE','Tanque','1','CANTIDAD DE LITROS DE COMBUSTIBLE CARGADOS','100');
+    INSERT INTO sytex_site_answers(import_id,form_code,site_code,topic,grupo,indice,pregunta,respuesta) VALUES (2,'FO-26-400005','ST0444','COMBUSTIBLE','Tanque','1','CANTIDAD DE LITROS DE COMBUSTIBLE CARGADOS','50');`);
   for (const u of [admin, coord, tech, other, ctic]) await pg.query('INSERT INTO app_users(id,email,name,role) VALUES($1,$2,$3,$4)', [u.id, `${u.id}@x.test`, u.name, u.role]);
   await pg.query('INSERT INTO ops_ctic_users VALUES($1)', [ctic.id]);
   await pg.exec(readFileSync(new URL('../../prisma/migrations/20261209_add_fuel_reports/migration.sql', import.meta.url), 'utf8'));
@@ -89,6 +90,15 @@ it('compares each generator load with the gas oil the latest Sytex import declar
   expect(byTicket['33']).toEqual({ state: 'SIN_DATOS', declared: null, reported: 100 });
   // Corrective forms declare the tank load in the form answers, not as a supply.
   expect(byTicket['34']).toEqual({ state: 'COINCIDE', declared: 100, reported: 100 });
+});
+
+it('balances, per site, the litres loaded against the gas oil Sytex declares', async () => {
+  await create(tech, { siteCode: null, sytexForm: 'FO-26-400004', ticketNumber: '41' }, jpeg(41));
+  const { balances } = await listFuelReports(db, admin) as unknown as { balances: { siteCode: string; loads: number; loaded: number; declared: number; balance: number }[] };
+  // ST444 was loaded once (100 L, ticket 34) and Sytex declares 100 L + 50 L in two forms: the 50 L came from leftover stock.
+  expect(balances.find(b => b.siteCode === 'ST444')).toMatchObject({ loads: 1, loaded: 100, declared: 150, balance: -50 });
+  expect(balances[0].siteCode).toBe(balances.reduce((a, b) => Math.abs(b.balance) > Math.abs(a.balance) ? b : a).siteCode);
+  expect((await listFuelReports(db, tech) as unknown as { balances?: unknown }).balances).toBeUndefined();
 });
 
 it('asks why a load was paid with Mendel and keeps Sytex forms only on generator loads', async () => {
