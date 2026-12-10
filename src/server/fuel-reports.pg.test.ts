@@ -2,7 +2,7 @@ import { PGlite } from '@electric-sql/pglite';
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import type { User } from '@/contracts';
-import { createFuelReport, fuelPhotoExport, fuelReportFile, listFuelReports, parseLoadedAt, reviewFuelReport, saveFuelTechnician, type FuelDb } from './fuel-reports';
+import { createFuelReport, fuelPhotoExport, fuelReportFile, listFuelReports, weeklyFuelReport, parseLoadedAt, reviewFuelReport, saveFuelTechnician, type FuelDb } from './fuel-reports';
 
 const admin = { id: '00000000-0000-4000-8000-000000000001', role: 'ADMIN', active: true, name: 'Admin de prueba' } as User;
 const coord = { ...admin, id: '00000000-0000-4000-8000-000000000002', role: 'COORDINATOR', name: 'Coordinación' } as User;
@@ -106,6 +106,23 @@ it('shows what is left of each load after the gas oil Sytex declares used, oldes
   expect(late.rows.find(r => r.ticketNumber === '42')!.remaining).toEqual({ liters: 100, overdue: true });
   expect(late.balances[0]).toMatchObject({ siteCode: 'ST009', leftover: true });
   expect((await listFuelReports(db, tech) as unknown as { balances?: unknown }).balances).toBeUndefined();
+});
+
+it('reports a week by zone and sub-zone: loaded, where Sytex says it was used and what is still in stock', async () => {
+  await create(tech, { siteCode: null, sytexForm: 'FO-26-400004', subZone: 'Metán', ticketNumber: '51' }, jpeg(51));
+  await create(tech, { siteCode: 'ST9', sytexForm: 'FO-26-777777', subZone: 'Metán', liters: 40, ticketNumber: '52' }, jpeg(52));
+  await create(tech, { operation: 'VEHICULO', siteCode: null, sytexForm: null, vehiclePlate: 'AB123CD', odometerKm: 1000, ticketNumber: '53' }, jpeg(53));
+  const r = await weeklyFuelReport(db, admin, '2026-12-03', new Date('2026-12-20T12:00:00Z'));
+  expect([r.from, r.to]).toEqual(['2026-11-30', '2026-12-06']);
+  const metan = r.groups.find(g => g.subZone === 'Metán')!;
+  // ST444 is used later (150 L declared on 7 and 8 December), so nothing of it is left; ST9 has no form declaring its 40 L.
+  expect(metan).toMatchObject({ loads: 2, liters: 140, byOperation: { GENERADOR: 140, VEHICULO: 0, BIDON: 0 }, usedLiters: 0, stock: 40 });
+  expect(metan.used.map(u => u.siteCode).sort()).toEqual(['ST009', 'ST444']);
+  expect(r.groups.find(g => g.subZone === '')).toMatchObject({ loads: 1, byOperation: { GENERADOR: 0, VEHICULO: 100, BIDON: 0 } });
+  // The following week Sytex declares 150 L used at ST444.
+  const next = await weeklyFuelReport(db, admin, '2026-12-08', new Date('2026-12-20T12:00:00Z'));
+  expect(next.groups.find(g => g.subZone === 'Metán')).toMatchObject({ loads: 0, stock: 40 });
+  await expect(weeklyFuelReport(db, tech, '2026-12-03')).rejects.toMatchObject({ code: 'FORBIDDEN' });
 });
 
 it('asks why a load was paid with Mendel and keeps Sytex forms only on generator loads', async () => {

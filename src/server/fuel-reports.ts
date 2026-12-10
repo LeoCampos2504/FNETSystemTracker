@@ -4,7 +4,7 @@ import type { User } from '@/contracts';
 import { fuelLoadsFromAnswers, type StoredAnswer } from '@/server/services/site-control';
 import { fuelInDateRange } from '@/lib/site-fuel-loads';
 import { siteCodeKey } from '@/lib/filters';
-import { fuelPhotoName, fuelReportInputSchema, fuelReviewSchema, monthFolder, ticketKey, normalizeSiteCode, type FuelReportInput, sytexFuelState, type FuelReportRow, type FuelStatus, type SytexFuelCheck, type SiteFuelBalance, FUEL_REMAINDER_TOLERANCE, FUEL_REMAINDER_DAYS } from '@/lib/fuel-reports';
+import { fuelPhotoName, fuelReportInputSchema, fuelReviewSchema, monthFolder, ticketKey, normalizeSiteCode, type FuelReportInput, sytexFuelState, type FuelReportRow, type FuelStatus, type SytexFuelCheck, type SiteFuelBalance, type WeeklyFuelReport, FUEL_REMAINDER_TOLERANCE, FUEL_REMAINDER_DAYS } from '@/lib/fuel-reports';
 
 export class FuelReportError extends Error { constructor(public code: string, public status = 409) { super(code); } }
 export type FuelDb = { query<T>(sql: string, values?: unknown[]): Promise<T[]> };
@@ -240,12 +240,7 @@ async function loadRemainders(db: FuelDb, f: { zone?: string; subZone?: string }
   const remaining = new Map<string, { liters: number; overdue: boolean }>(), balances: SiteFuelBalance[] = [];
   if (!loads.length) return { remaining, balances };
   const keys = [...new Set(loads.map(r => siteCodeKey(r.site_code)))];
-  const answers = await db.query<StoredAnswer>(`WITH latest AS (
-      SELECT a.form_code, MAX(m.imported_at) AS at FROM sytex_site_answers a JOIN sytex_supply_imports m ON m.id=a.import_id GROUP BY a.form_code)
-    SELECT a.form_code AS "formCode", a.site_code AS "siteCode", a.site_name AS "siteName", a.topic, a.grupo AS "groupName", a.indice AS position,
-      a.pregunta AS question, a.respuesta AS answer, a.reported_at AS "reportedAt"
-    FROM sytex_site_answers a JOIN sytex_supply_imports m ON m.id=a.import_id JOIN latest l ON l.form_code=a.form_code AND l.at=m.imported_at
-    WHERE upper(COALESCE(substring(a.site_code from '^[A-Za-z]+'), '') || ltrim(COALESCE(substring(a.site_code from '[0-9]+$'), ''), '0')) = ANY($1::text[])`, [keys]);
+  const answers = await sytexAnswersForSites(db, keys);
   const bySite = new Map<string, typeof loads>();
   for (const load of loads) { const key = siteCodeKey(load.site_code); bySite.set(key, [...(bySite.get(key) ?? []), load]); }
   const sytexLoads = fuelLoadsFromAnswers(answers);
@@ -264,6 +259,76 @@ async function loadRemainders(db: FuelDb, f: { zone?: string; subZone?: string }
       loaded: Math.round(loaded * 100) / 100, declared, balance: Math.round(left * 100) / 100, since, leftover: siteLoads.some(l => remaining.get(l.id)!.overdue) });
   }
   return { remaining, balances: balances.sort((a, b) => Number(b.leftover) - Number(a.leftover) || b.balance - a.balance) };
+}
+
+/** Latest Sytex answers of the forms at these sites (site keys without leading zeros, as siteCodeKey). */
+async function sytexAnswersForSites(db: FuelDb, keys: string[]) {
+  if (!keys.length) return [];
+  return db.query<StoredAnswer>(`WITH latest AS (
+      SELECT a.form_code, MAX(m.imported_at) AS at FROM sytex_site_answers a JOIN sytex_supply_imports m ON m.id=a.import_id GROUP BY a.form_code)
+    SELECT a.form_code AS "formCode", a.site_code AS "siteCode", a.site_name AS "siteName", a.topic, a.grupo AS "groupName", a.indice AS position,
+      a.pregunta AS question, a.respuesta AS answer, a.reported_at AS "reportedAt"
+    FROM sytex_site_answers a JOIN sytex_supply_imports m ON m.id=a.import_id JOIN latest l ON l.form_code=a.form_code AND l.at=m.imported_at
+    WHERE upper(COALESCE(substring(a.site_code from '^[A-Za-z]+'), '') || ltrim(COALESCE(substring(a.site_code from '[0-9]+$'), ''), '0')) = ANY($1::text[])`, [keys]);
+}
+
+const isoDay = (d: Date) => d.toISOString().slice(0, 10);
+/** Monday (Argentina calendar day) of the week that contains the given day. */
+export function weekStart(day: string) {
+  const d = new Date(day + 'T12:00:00Z');
+  if (Number.isNaN(d.getTime())) throw new FuelReportError('INPUT_INVALID', 422);
+  d.setUTCDate(d.getUTCDate() - (d.getUTCDay() + 6) % 7);
+  return isoDay(d);
+}
+
+/**
+ * Weekly report by zone and sub-zone: what was loaded that week (by operation), where Sytex declares gas oil was used
+ * that week at the sites of those generator loads, and how much of every generator load is still undeclared today.
+ */
+export async function weeklyFuelReport(db: FuelDb, user: User, day: string, now = new Date()): Promise<WeeklyFuelReport> {
+  assertActive(user);
+  if (!(await canReview(db, user)) && user.role !== 'MANAGER') throw new FuelReportError('FORBIDDEN', 403);
+  const from = weekStart(day), endDate = new Date(from + 'T12:00:00Z'); endDate.setUTCDate(endDate.getUTCDate() + 6);
+  const to = isoDay(endDate);
+  const loads = await db.query<{ id: string; zone: string; sub_zone: string; operation: FuelReportRow['operation']; liters: string; site_code: string | null; site_name: string | null }>(
+    `SELECT id, zone, sub_zone, operation, liters::text AS liters, site_code, site_name FROM fnet_fuel_reports
+     WHERE status<>'ANULADA' AND loaded_at >= $1::timestamptz AND loaded_at < ($2::timestamptz + interval '1 day')`,
+    [from + 'T00:00:00' + AR_OFFSET, to + 'T00:00:00' + AR_OFFSET]);
+  const groups = new Map<string, WeeklyFuelReport['groups'][number]>();
+  const group = (zone: string, subZone: string) => {
+    const key = JSON.stringify([zone, subZone]);
+    if (!groups.has(key)) groups.set(key, { zone, subZone, loads: 0, liters: 0, byOperation: { GENERADOR: 0, VEHICULO: 0, BIDON: 0 }, used: [], usedLiters: 0, stock: 0 });
+    return groups.get(key)!;
+  };
+  const round = (n: number) => Math.round(n * 100) / 100;
+  const siteGroup = new Map<string, { zone: string; subZone: string; name: string | null; code: string }>();
+  for (const l of loads) {
+    const g = group(l.zone, l.sub_zone), liters = Number(l.liters);
+    g.loads++; g.liters = round(g.liters + liters); g.byOperation[l.operation] = round(g.byOperation[l.operation] + liters);
+    if (l.operation === 'GENERADOR' && l.site_code) siteGroup.set(siteCodeKey(l.site_code), { zone: l.zone, subZone: l.sub_zone, name: l.site_name, code: l.site_code });
+  }
+  // Where it was used: gas oil Sytex declares that week at the sites loaded that week.
+  const used = new Map<string, number>();
+  for (const u of fuelLoadsFromAnswers(await sytexAnswersForSites(db, [...siteGroup.keys()]))) {
+    if (!fuelInDateRange(u.date ?? u.reportedAt ?? null, { from, to })) continue;
+    const key = siteCodeKey(u.siteCode.toUpperCase());
+    used.set(key, round((used.get(key) ?? 0) + (u.liters ?? 0)));
+  }
+  for (const [key, site] of siteGroup) {
+    const liters = used.get(key) ?? 0, g = group(site.zone, site.subZone);
+    g.used.push({ siteCode: site.code, siteName: site.name, liters }); g.usedLiters = round(g.usedLiters + liters);
+  }
+  // Stock: what is left today of every generator load up to the end of that week.
+  const { remaining } = await loadRemainders(db, {}, now);
+  const upTo = await db.query<{ id: string; zone: string; sub_zone: string }>(
+    `SELECT id, zone, sub_zone FROM fnet_fuel_reports WHERE operation='GENERADOR' AND status<>'ANULADA' AND loaded_at < ($1::timestamptz + interval '1 day')`, [to + 'T00:00:00' + AR_OFFSET]);
+  for (const l of upTo) {
+    const rest = remaining.get(l.id)?.liters ?? 0;
+    if (rest > 0) { const g = group(l.zone, l.sub_zone); g.stock = round(g.stock + rest); }
+  }
+  const sorted = [...groups.values()].filter(g => g.loads || g.stock).map(g => ({ ...g, used: g.used.sort((a, b) => b.liters - a.liters) }))
+    .sort((a, b) => a.zone.localeCompare(b.zone, 'es') || a.subZone.localeCompare(b.subZone, 'es'));
+  return { from, to, groups: sorted };
 }
 
 export async function listFuelReports(db: FuelDb, user: User, raw: Partial<z.infer<typeof filtersSchema>> = {}, now = new Date()) {

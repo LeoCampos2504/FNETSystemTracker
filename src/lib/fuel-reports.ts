@@ -93,6 +93,11 @@ export type SiteFuelBalance = { siteCode: string; siteName: string | null; loads
 export const FUEL_REMAINDER_TOLERANCE = 5;
 export const FUEL_REMAINDER_DAYS = 7;
 
+/** Weekly report by zone and sub-zone: loaded that week, where Sytex declares it was used and what is still undeclared today. */
+export type WeeklyFuelGroup = { zone: string; subZone: string; loads: number; liters: number; byOperation: Record<'GENERADOR' | 'VEHICULO' | 'BIDON', number>;
+  used: { siteCode: string; siteName: string | null; liters: number }[]; usedLiters: number; stock: number };
+export type WeeklyFuelReport = { from: string; to: string; groups: WeeklyFuelGroup[] };
+
 export type FuelReportRow = {
   id: string; version: number; status: FuelStatus; zone: string; subZone: string; loadedAt: string; station: string;
   fuel: typeof FUEL_TYPES[number]; liters: number; operation: typeof FUEL_OPERATIONS[number];

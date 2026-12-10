@@ -40,6 +40,10 @@
 .hint { color:#8492a7; font-size:12px; line-height:1.5; }
 .filters { display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:12px; align-items:end; }
 .dateFilter { min-width:0; display:flex; flex-direction:column; justify-content:flex-end; }
+.weekNav { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-bottom:6px; }
+.weekNav h2 { margin:0; font-size:16px; }
+.weekNav button, .linkButton { border:1px solid #d5deea; background:white; border-radius:8px; padding:6px 10px; cursor:pointer; font-size:13px; }
+.linkButton { margin-left:8px; font-weight:600; }
 .balances { background:white; border:1px solid #e0e7f1; border-radius:11px; padding:10px 14px; margin-bottom:16px; }
 .balances summary { cursor:pointer; font-weight:600; font-size:13px; }
 .balances table { width:100%; border-collapse:collapse; font-size:13px; margin-top:8px; }

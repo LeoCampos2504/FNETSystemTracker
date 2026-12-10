@@ -1,8 +1,8 @@
 'use client';
 import Link from 'next/link';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { ArrowLeft, Camera, CheckCircle2, Fuel, ImagePlus, LogOut, RefreshCw, Send, Truck, UserPlus, X, Zap, Package } from 'lucide-react';
-import { FUEL_PAYMENTS, FUEL_TYPES, fuelOperationLabels, fuelPaymentLabels, fuelStatusLabels, fuelTypeLabels, type FuelReportRow, type FuelStatus, type SiteFuelBalance, FUEL_REMAINDER_DAYS, FUEL_REMAINDER_TOLERANCE } from '@/lib/fuel-reports';
+import { FUEL_PAYMENTS, FUEL_TYPES, fuelOperationLabels, fuelPaymentLabels, fuelStatusLabels, fuelTypeLabels, type FuelReportRow, type FuelStatus, type SiteFuelBalance, type WeeklyFuelReport, FUEL_REMAINDER_DAYS, FUEL_REMAINDER_TOLERANCE } from '@/lib/fuel-reports';
 import { DateRangeFilter, useDateRange } from './screen-filters';
 import s from './fuel-reports.module.css';
 
@@ -255,6 +255,60 @@ function TechnicianAccounts({ zones, subZones }: { zones: string[]; subZones: Su
   </>;
 }
 
+const dayIso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+/** Monday of the week of the given local day, moved by whole weeks. */
+function mondayOf(day: string, weeks = 0) {
+  const d = new Date(day + 'T12:00:00'); d.setDate(d.getDate() - (d.getDay() + 6) % 7 + weeks * 7); return dayIso(d);
+}
+const REPORT_SEEN_KEY = 'fnet-fuel-weekly-seen';
+const seenListeners = new Set<() => void>();
+const seenStore = {
+  subscribe: (fn: () => void) => { seenListeners.add(fn); return () => { seenListeners.delete(fn); }; },
+  get: () => window.localStorage.getItem(REPORT_SEEN_KEY) ?? '',
+  set: (week: string) => { window.localStorage.setItem(REPORT_SEEN_KEY, week); seenListeners.forEach(fn => fn()); },
+};
+
+/** Weekly report: what each zone and sub-zone loaded, where Sytex declares it was used and what is still in stock. */
+function WeeklyReport({ initialWeek }: { initialWeek: string }) {
+  const [week, setWeek] = useState(initialWeek);
+  const [report, setReport] = useState<{ week: string; data: WeeklyFuelReport | null; error: string } | null>(null);
+  useEffect(() => {
+    let active = true;
+    call<WeeklyFuelReport>(`/api/cargas/reporte?semana=${week}`)
+      .then(data => { if (active) setReport({ week, data, error: '' }); })
+      .catch((err: Error) => { if (active) setReport({ week, data: null, error: err.message }); });
+    return () => { active = false; };
+  }, [week]);
+  const current = report?.week === week ? report : null;
+  const fmt = (n: number) => n.toLocaleString('es-AR', { maximumFractionDigits: 2 });
+  const day = (iso: string) => iso.slice(8, 10) + '/' + iso.slice(5, 7);
+  const totals = current?.data?.groups.reduce((t, g) => ({ liters: t.liters + g.liters, used: t.used + g.usedLiters, stock: t.stock + g.stock }), { liters: 0, used: 0, stock: 0 });
+  return <section className={s.panel}>
+    <div className={s.weekNav}>
+      <button type="button" onClick={() => setWeek(w => mondayOf(w, -1))}>← Semana anterior</button>
+      <h2>{current?.data ? `Semana del ${day(current.data.from)} al ${day(current.data.to)}` : 'Reporte semanal'}</h2>
+      <button type="button" onClick={() => setWeek(w => mondayOf(w, 1))}>Semana siguiente →</button>
+    </div>
+    <p className={s.hint}>Cargado en la semana por zona y subzona; dónde declara Sytex que se usó el gasoil esa semana en los sitios cargados; y cuánto queda hoy sin declarar de las cargas de generador hasta esa semana (en el sitio, en un BIM o usado en otro lado).</p>
+    {!current ? <p className={s.empty}>Cargando…</p> : current.error ? <div className={s.error} role="alert">{current.error}</div> : !current.data?.groups.length ? <p className={s.empty}>No hubo cargas esa semana.</p> : <>
+      {totals && <div className={s.summary}>
+        <div><span>Cargado</span><strong>{fmt(totals.liters)} L</strong></div>
+        <div><span>Usado según Sytex</span><strong>{fmt(totals.used)} L</strong></div>
+        <div><span>Queda en stock hoy</span><strong>{fmt(totals.stock)} L</strong></div>
+        <div><span>Zonas y subzonas</span><strong>{current.data.groups.length}</strong></div>
+      </div>}
+      <div className={s.balances}><table>
+        <thead><tr><th>Zona · subzona</th><th>Cargas</th><th>Generador (L)</th><th>Camioneta (L)</th><th>BIM (L)</th><th>Dónde se usó (Sytex)</th><th>Queda en stock (L)</th></tr></thead>
+        <tbody>{current.data.groups.map(g => <tr key={g.zone + '|' + g.subZone}>
+          <td><b>{g.zone}</b>{g.subZone ? ' · ' + g.subZone : ''}</td><td>{g.loads}</td><td>{fmt(g.byOperation.GENERADOR)}</td><td>{fmt(g.byOperation.VEHICULO)}</td><td>{fmt(g.byOperation.BIDON)}</td>
+          <td style={{ textAlign: 'left' }}>{g.used.length ? g.used.map(u => <div key={u.siteCode}>{u.siteCode}{u.siteName ? ' · ' + u.siteName : ''}: {u.liters ? fmt(u.liters) + ' L' : 'sin declarar todavía'}</div>) : '—'}</td>
+          <td><b style={g.stock > FUEL_REMAINDER_TOLERANCE ? { color: '#b24b42' } : undefined}>{fmt(g.stock)}</b></td>
+        </tr>)}</tbody>
+      </table></div>
+    </>}
+  </section>;
+}
+
 type ListResponse = { rows: FuelReportRow[]; canReview: boolean; zones: string[]; subZones: SubZones; ownZone: string; ownSubZone: string; balances?: SiteFuelBalance[] };
 
 /** Sites with fuel from a load that Sytex does not declare as used: left over, kept in a BIM or used somewhere else. */
@@ -271,7 +325,12 @@ function SiteBalances({ balances }: { balances: SiteFuelBalance[] }) {
 }
 export function FuelReports({ userName, role }: { userName: string; role: string }) {
   const technician = role === 'TECHNICIAN';
-  const [tab, setTab] = useState<'cargar' | 'mias' | 'bandeja' | 'tecnicos'>(technician ? 'cargar' : 'bandeja');
+  const [tab, setTab] = useState<'cargar' | 'mias' | 'bandeja' | 'reporte' | 'tecnicos'>(technician ? 'cargar' : 'bandeja');
+  // The weekly report of last week is announced once, until it is opened.
+  const [lastWeek] = useState(() => mondayOf(dayIso(new Date()), -1));
+  const [reportWeek, setReportWeek] = useState(lastWeek);
+  const seenWeek = useSyncExternalStore(seenStore.subscribe, seenStore.get, () => lastWeek);
+  const openReport = (week: string) => { setReportWeek(week); setTab('reporte'); if (week === lastWeek) seenStore.set(lastWeek); };
   const [data, setData] = useState<ListResponse>({ rows: [], canReview: false, zones: [], subZones: {}, ownZone: '', ownSubZone: '' });
   const [filters, setFilters] = useState({ estado: 'PENDIENTE', zona: '', subzona: '' });
   const range = useDateRange();
@@ -298,9 +357,11 @@ export function FuelReports({ userName, role }: { userName: string; role: string
       {(technician || data.canReview) && <button aria-pressed={tab === 'cargar'} onClick={() => setTab('cargar')}>Registrar carga</button>}
       {technician && <button aria-pressed={tab === 'mias'} onClick={() => setTab('mias')}>Mis cargas{observedMine ? ` · ${observedMine} observada${observedMine > 1 ? 's' : ''}` : ''}</button>}
       {!technician && <button aria-pressed={tab === 'bandeja'} onClick={() => setTab('bandeja')}>Bandeja de revisión</button>}
+      {!technician && <button aria-pressed={tab === 'reporte'} onClick={() => openReport(reportWeek)}>Reporte semanal</button>}
       {role === 'ADMIN' && <button aria-pressed={tab === 'tecnicos'} onClick={() => setTab('tecnicos')}>Cuentas de técnicos</button>}
     </nav>
     {error && <div className={s.error}>{error}</div>}
+    {!technician && seenWeek !== lastWeek && tab !== 'reporte' && <div className={s.notice} role="status"><CheckCircle2 size={14} /> Ya está el reporte semanal de cargas (semana del {lastWeek.slice(8, 10)}/{lastWeek.slice(5, 7)}): cuánto cargó cada zona, dónde se usó y cuánto queda en stock. <button type="button" className={s.linkButton} onClick={() => openReport(lastWeek)}>Ver reporte</button></div>}
     {tab === 'cargar' && <LoadForm userName={userName} key={`${data.ownZone}|${data.ownSubZone}`} zones={data.zones} subZones={data.subZones} ownZone={data.ownZone} ownSubZone={data.ownSubZone} onSaved={load} />}
     {tab === 'mias' && <section className={s.cards}>{loading ? <p className={s.empty}>Cargando…</p> : data.rows.length ? data.rows.map(r => <LoadCard key={r.id} row={r} reviewer={false} mine onChange={load} />) : <p className={s.empty}>Todavía no registraste cargas.</p>}</section>}
     {tab === 'bandeja' && <>
@@ -318,6 +379,7 @@ export function FuelReports({ userName, role }: { userName: string; role: string
       {data.balances && <SiteBalances balances={data.balances} />}
       <section className={s.cards}>{loading ? <p className={s.empty}>Cargando…</p> : data.rows.length ? data.rows.map(r => <LoadCard key={r.id} row={r} reviewer={data.canReview} mine={false} onChange={load} />) : <p className={s.empty}>No hay cargas con estos filtros.</p>}</section>
     </>}
+    {tab === 'reporte' && !technician && <WeeklyReport key={reportWeek} initialWeek={reportWeek} />}
     {tab === 'tecnicos' && role === 'ADMIN' && <TechnicianAccounts zones={data.zones} subZones={data.subZones} />}
   </main>;
 }

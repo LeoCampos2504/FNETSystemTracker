@@ -27,7 +27,7 @@ describe("API security boundaries", () => {
       const route = relative(apiRoot, path).replaceAll('\\', '/');
       const auditRoute = ['auditorias/route.ts', 'auditorias/files/route.ts', 'auditorias/export/route.ts'].includes(route);
       // Fuel loads: technicians reach only these routes, each one checks the session and role in the service.
-      const fuelRoute = ['cargas/route.ts', 'cargas/revision/route.ts', 'cargas/archivo/route.ts', 'cargas/fotos/route.ts', 'cargas/tecnicos/route.ts', 'cargas/formulario/route.ts'].includes(route);
+      const fuelRoute = ['cargas/route.ts', 'cargas/revision/route.ts', 'cargas/archivo/route.ts', 'cargas/fotos/route.ts', 'cargas/tecnicos/route.ts', 'cargas/formulario/route.ts', 'cargas/reporte/route.ts'].includes(route);
       expect(source.includes("requireAdminSession()") || source.includes("requireOperationsSession()") || source.includes("requireGlobalDataSession()") || (auditRoute && source.includes('requireAuditSession()')) || (fuelRoute && source.includes('requireFuelSession()')), route).toBe(true);
     }
   });
