@@ -22,7 +22,7 @@ describe("Railway application database preparation", () => {
     expect(createMigrations.flatMap((migration) => migration.tables.map((table) => table.name)).sort()).toEqual([
       "fnet_audit_people", "fnet_audit_records", "fnet_audit_files",
       "fnet_fuel_technicians", "fnet_fuel_reports", "fnet_fuel_report_files", "fnet_fuel_report_events",
-      "ops_guard_crews", "ops_guard_crew_changes",
+      "ops_guard_crews", "ops_guard_crew_changes", "ops_guard_days",
       "fnet_mendel_zone_expenses", "fnet_mendel_zone_access", "fnet_mendel_zone_decisions",
       "app_login_attempts", "app_sessions", "app_users", "mendel_form_references",
       "mendel_import_batches", "mendel_transactions", "mendel_csv_archives", "mendel_purchase_details", "mendel_purchase_detail_events", "mendel_purchase_source_comments", "task_assignment_history", "task_assignments",
