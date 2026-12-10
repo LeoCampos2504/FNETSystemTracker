@@ -15,7 +15,8 @@ export async function GET(request: NextRequest) {
     const prisma = getPrismaClient();
     const batch = await prisma.sytex_supply_imports.findFirst({
       where: importId ? { id: importId } : undefined, orderBy: { importedAt: "desc" },
-      include: { items: { orderBy: [{ formulario: "asc" }, { grupo: "asc" }, { indice: "asc" }] } },
+      // Every column but the source answers, which this export never reads.
+      include: { items: { select: { id: true, formulario: true, grupo: true, indice: true, description: true, quantity: true, provider: true, siteCode: true, siteName: true, status: true, image: true, imageDeclared: true, lastEditedBy: true, sourceEditedAt: true }, orderBy: [{ formulario: "asc" }, { grupo: "asc" }, { indice: "asc" }] } },
     });
     if (!batch) return NextResponse.json({ source: "sytex-export", count: 0, items: [], exportDetails: null }, { headers });
     const [technicians, transactions] = await Promise.all([

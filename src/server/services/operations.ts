@@ -28,8 +28,8 @@ export async function catalog(actor:OperationsActor):Promise<OperationsCatalog> 
     db.correctivos.findMany({select:{enlace:true,estado:true,fecha_plan:true,codigo:true,proyecto:true,codigos_sitios_afectados:true,nombres_sitios_afectados:true,nombre:true,asignado_a:true,usuario_colaborador:true}}),
     db.cotizaciones.findMany({select:{proyecto:true},distinct:['proyecto']}),
     db.$queryRaw<{favorites:Favorite[]}[]>`SELECT favorites FROM ops_preferences WHERE user_id=${actor.user.id}::uuid`,
-    db.sytex_supply_form_contexts.findMany({include:{import:{select:{importedAt:true}}},orderBy:[{import:{importedAt:'asc'}},{id:'asc'}]}),
-    db.sytex_form_states.findMany({include:{import:{select:{importedAt:true}}},orderBy:[{import:{importedAt:'asc'}},{id:'asc'}]}),
+    db.sytex_supply_form_contexts.findMany({select:{code:true,type:true,project:true,siteCode:true,siteName:true,description:true,technicians:true},orderBy:[{import:{importedAt:'asc'}},{id:'asc'}]}),
+    db.sytex_form_states.findMany({select:{code:true,status:true,planDate:true},orderBy:[{import:{importedAt:'asc'}},{id:'asc'}]}),
   ]);
   const map=(rows:OfficialTask[],type:string)=>rows.map(r=>({code:r.codigo,type,formLink:sytexFormLink(r.enlace??"")?.url,project:projectKey(r.proyecto),siteCode:r.codigos_sitios_afectados??'',siteName:r.nombres_sitios_afectados??'',description:r.nombre??'',status:r.estado??'',planDate:r.fecha_plan?.toISOString().slice(0,10)??null,technicians:[r.asignado_a,r.usuario_colaborador].filter((t):t is string=>!!t)}));
   const official=[...map(preventivos,'PREVENTIVO'),...map(correctivos,'CORRECTIVO')];
@@ -155,8 +155,9 @@ async function taskSubZones(){try{return await getPrismaClient().sytex_task_date
 export async function materials(actor:OperationsActor,requested:string[]=[]):Promise<Material[]>{
   const db=getPrismaClient(),c=await catalog(actor),projects=selectProjects(requested,c.projects),global=actor.allowed===null?c:await catalog({...actor,allowed:null});
   const [official,exported,reviews,files,links]=await Promise.all([
-    db.insumos.findMany({orderBy:{sincronizado_el:'desc'}}),
-    db.sytex_supply_import_items.findMany({include:{import:{select:{importedAt:true}}}}),
+    // Only the columns shown: raw_data (n8n) and the source answers of each insumo are large and never read here.
+    db.insumos.findMany({select:{formulario:true,grupo:true,indice:true,descripcion:true,cantidad:true,codigo_sitio:true,nombre_sitio:true,imagen:true,sincronizado_el:true,estado:true,ultima_edicion_el:true,provisto_por:true},orderBy:{sincronizado_el:'desc'}}),
+    db.sytex_supply_import_items.findMany({select:{formulario:true,grupo:true,indice:true,description:true,quantity:true,siteCode:true,siteName:true,image:true,imageDeclared:true,status:true,sourceEditedAt:true,provider:true,import:{select:{importedAt:true}}}}),
     db.$queryRaw<ReviewRow[]>`SELECT * FROM ops_supply_reviews`,
     db.$queryRaw<{id:string;source_key:string;file_name:string;mime_type:string}[]>`SELECT id,source_key,file_name,mime_type FROM ops_review_files`,
     db.sytex_form_links.findMany({select:{code:true,link:true}}),
@@ -172,7 +173,9 @@ export async function materials(actor:OperationsActor,requested:string[]=[]):Pro
     ...exported.map(r=>make({formulario:r.formulario,group:r.grupo,index:r.indice,description:r.description,quantity:r.quantity?.toString()??null,siteCode:r.siteCode,siteName:r.siteName,image:r.image,imageDeclared:r.imageDeclared,technician:taskByCode.get(r.formulario)?.technicians.join(' / ')??'',source:'Export Sytex',syncedAt:r.import.importedAt.toISOString(),formStatus:r.status,editedAt:r.sourceEditedAt,provider:r.provider})),
   ]);
   const byKey=new Map(reviews.map(r=>[r.source_key,reviewContract(r)]));
-  return all.map(r=>{const review=byKey.get(r.key)??null,changed=!!review&&review.sourceHash!==r.hash;return {...r,review,changed,files:files.filter(f=>f.source_key===r.key).map(f=>({id:f.id,fileName:f.file_name,mimeType:f.mime_type})),...materialAlert({...r,review,changed})};}).filter(r=>{
+  const filesByKey=new Map<string,{id:string;fileName:string;mimeType:string}[]>();
+  for(const f of files){const list=filesByKey.get(f.source_key)??[];list.push({id:f.id,fileName:f.file_name,mimeType:f.mime_type});filesByKey.set(f.source_key,list);}
+  return all.map(r=>{const review=byKey.get(r.key)??null,changed=!!review&&review.sourceHash!==r.hash;return {...r,review,changed,files:[...(filesByKey.get(r.key)??[])],...materialAlert({...r,review,changed})};}).filter(r=>{
     const assigned=r.review?.project || (r.projects.length===1?r.projects[0]:'');
     if(actor.allowed!==null)return !!assigned&&projects.includes(assigned)&&allowedProject(assigned,actor.allowed);
     return !requested.length || (!!assigned&&projects.includes(assigned));
