@@ -86,15 +86,17 @@ describe('guard duty service', () => {
     const data=await guardOverview(actor,'2026-10-01','2026-10-31');
     expect(data.periods).toHaveLength(2);expect(data.periods.every(p=>p.crewId==='crew1')).toBe(true);
     const report=await guardReport(actor,'2026-10');
-    expect(report.summary.slice(1).map(row=>row[2])).toEqual([6,6]);
+    expect(report.summary.slice(1).map(row=>row[4])).toEqual([6,6]);
+    expect(report.days.slice(1).every(row=>row[5]==='NON'&&row[9]==='Cuadrilla por período')).toBe(true);
   });
   it('builds the month-end sheets', async () => {
     const report = await guardReport(actor, '2026-10');
-    expect(report.summary[0]).toEqual(['Técnico', 'Períodos de guardia', 'Días de guardia pasiva', 'Días hábiles (lunes a viernes)', 'Días no laborales (sábados, domingos y feriados)', 'Tareas fuera de horario', 'Horas fuera de horario']);
+    expect(report.summary[0]).toEqual(['Técnico', 'Días hábiles', 'Sábados y domingos', 'Feriados', 'Total de días de guardia', 'Fechas', 'Tareas fuera de horario', 'Horas fuera de horario']);
     // Existing DATE row corrected without rewriting it: the 7th at 08:00 is excluded.
-    expect(report.summary[1]).toEqual(['Chaves', 1, 6, 4, 2, 2, 2.5]);
-    expect(report.days.slice(1).map((row) => row[1])).toEqual(['2026-10-01', '2026-10-02', '2026-10-03', '2026-10-04', '2026-10-05', '2026-10-06']);
-    expect(report.days[3]).toEqual(['Chaves', '2026-10-03', 'sábado', 'Sábado',24,1]);
+    expect(report.summary[1]).toEqual(['Chaves', 4, 2, 0, 6, '01/10, 02/10, 03/10 (S/D), 04/10 (S/D), 05/10, 06/10', 2, 2.5]);
+    expect(report.days.slice(1).map((row) => row[0])).toEqual(['2026-10-01', '2026-10-02', '2026-10-03', '2026-10-04', '2026-10-05', '2026-10-06']);
+    expect(report.days[3]).toEqual(['2026-10-03', 'sábado', 'Sábado o domingo', '', 'Chaves', '', '', 'No', 1, 'Carga anterior sin zona']);
+    expect(report.calendar).toHaveLength(1);
     expect(report.holidays[1]).toEqual(['2026-10-12', 'Diversidad Cultural']);
   });
 });

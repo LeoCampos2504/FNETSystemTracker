@@ -1,10 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import type { Prisma } from '@prisma/client';
-import type { GuardOverview, GuardPeriod, Holiday, OffHoursVisit, VisitStatus } from '@/contracts/operations';
-import { dayKind, daysBetween, guardDailyCoverage, guardSummary, monthRange, validPeriod, weekdayName } from '@/lib/guard-domain';
+import type { GuardPeriod, Holiday, OffHoursVisit, VisitStatus } from '@/contracts/operations';
+import { daysBetween, monthRange, validPeriod, weekdayName } from '@/lib/guard-domain';
+import { dayGroup, dayGroupLabel, guardCoverage, technicianMonthReport, type GuardCalendarOverview } from '@/lib/guard-calendar';
 import { allowedProject } from '@/server/operations-domain';
 import { getPrismaClient } from '@/server/prisma';
-import { audit, catalog, fail, type OperationsActor } from './operations';
+import { audit, fail, type OperationsActor } from './operations';
+import { canEditGuardDays, guardDaysReady, guardDirectory, readGuardDays, readRecentCrews } from './guard-days';
 import { crewDb, crewOverview, crewPeriods } from './guard-crews';
 import { crewStorageReady, readCrews } from '@/server/guard-crew-store';
 import { guardStart, normalizeName } from '@/lib/guard-domain';
@@ -39,11 +41,13 @@ async function load(from: string, to: string, actor: OperationsActor) {
   };
 }
 
-export async function guardOverview(actor: OperationsActor, from: string, to: string): Promise<GuardOverview> {
-  const data = await load(from, to, actor);
+export async function guardOverview(actor: OperationsActor, from: string, to: string): Promise<GuardCalendarOverview> {
+  const [data, ready] = await Promise.all([load(from, to, actor), guardDaysReady()]);
+  const [days, recentCrews] = ready ? await Promise.all([readGuardDays(from, to), actor.ctic ? [] : readRecentCrews(to)]) : [[], []];
   // CTIC never needs the technician list: it only reads.
-  const technicians = actor.ctic ? [] : (await catalog(actor)).technicians;
-  return { ctic: !!actor.ctic, from, to, ...data, technicians };
+  const technicians = actor.ctic ? [] : (await guardDirectory()).technicians;
+  const guardZones = [...new Set([...(data.zones ?? []), ...days.map(d => d.zone), ...data.crews.map(c => c.zone)])].sort();
+  return { ctic: !!actor.ctic, from, to, ...data, technicians, days, recentCrews, guardZones, canEditDays: canEditGuardDays(actor) && ready, dayStorageReady: ready };
 }
 
 const cleanName = (name: string) => name.trim().replace(/\s+/g, ' ');
@@ -134,15 +138,25 @@ export async function setVisitHours(actor: OperationsActor, input: { visitId: st
   });
 }
 
-/** Sheets of the month-end workbook: summary per technician, the guard days, the holidays and the off-hours tasks. */
+/** Sheets of the month-end workbook: summary per technician (hábiles, sábados y domingos, feriados, total, dates), one row per technician and day,
+ * the calendar per zone, the holidays and the off-hours tasks. */
 export async function guardReport(actor: OperationsActor, month: string) {
-  const { from, to } = monthRange(month), data = await load(from, to, actor);
-  const summary = guardSummary(data.periods, data.holidays.map((h) => h.day), data.offHours, month);
-  const holidays = new Set(data.holidays.map((h) => h.day));
-  const kind = (d: string) => ({ FERIADO: 'Feriado', SABADO: 'Sábado', DOMINGO: 'Domingo', HABIL: 'Lunes a viernes' })[dayKind(d, holidays)];
+  const { from, to } = monthRange(month);
+  const [data, ready] = await Promise.all([load(from, to, actor), guardDaysReady()]);
+  const days = ready ? await readGuardDays(from, to) : [];
+  const holidays = new Set(data.holidays.map(h => h.day)), holidayName = new Map(data.holidays.map(h => [h.day, h.name]));
+  const entries = guardCoverage({ days, crews: data.crews, periods: data.periods, month });
+  const report = technicianMonthReport(entries, [...holidays], data.offHours);
+  const short = (day: string) => day.slice(8) + '/' + day.slice(5, 7);
+  const kind = (day: string) => dayGroupLabel[dayGroup(day, holidays)];
+  const source = { CALENDARIO: 'Calendario de guardias', CUADRILLA: 'Cuadrilla por período', ANTERIOR: 'Carga anterior sin zona' };
   return {
-    summary: [['Técnico', 'Períodos de guardia', 'Días de guardia pasiva', 'Días hábiles (lunes a viernes)', 'Días no laborales (sábados, domingos y feriados)', 'Tareas fuera de horario', 'Horas fuera de horario'], ...summary.map((r) => [r.technician, r.periods, r.days, r.weekdays, r.nonWorking, r.tasks, r.hours])],
-    days: [['Técnico', 'Fecha operativa (08:00)', 'Día', 'Tipo de día', 'Horas de cobertura', 'Días equivalentes (no liquidación)'], ...guardDailyCoverage(data.periods, month).map(r => [r.technician, r.day, weekdayName(r.day), kind(r.day), r.hours, r.days])],
+    summary: [['Técnico', 'Días hábiles', 'Sábados y domingos', 'Feriados', 'Total de días de guardia', 'Fechas', 'Tareas fuera de horario', 'Horas fuera de horario'],
+      ...report.map(r => [r.technician, r.habiles, r.findes, r.feriados, r.total, r.dates.map(d => short(d.day) + (d.group === 'FERIADO' ? ' (F)' : d.group === 'FINDE' ? ' (S/D)' : '') + (d.days < 1 ? ' [' + d.days + ']' : '')).join(', '), r.tasks, r.hours])],
+    days: [['Fecha', 'Día', 'Tipo de día', 'Feriado', 'Técnico', 'Zona / subzona', 'Cuadrilla', 'Relevo', 'Días', 'Origen'],
+      ...entries.map(e => [e.day, weekdayName(e.day), kind(e.day), holidayName.get(e.day) ?? '', e.technician, e.place, e.crew, e.relief ? 'Sí' : 'No', Math.round(e.days * 10000) / 10000, source[e.source]])],
+    calendar: [['Fecha', 'Día', 'Tipo de día', 'Zona', 'Subzona', 'Cuadrilla', 'Técnicos', 'Relevo', 'Reemplazó a', 'Nota', 'Modificado por', 'Modificado el'],
+      ...days.map(d => [d.day, weekdayName(d.day), kind(d.day), d.zone, d.subZone, d.crew, d.technicians.join(' / '), d.relief ? 'Sí' : 'No', d.replaced.join(' / '), d.note, d.updatedBy, d.updatedAt])],
     holidays: [['Fecha', 'Feriado'], ...data.holidays.map((h) => [h.day, h.name])],
     offHours: [['Fecha', 'Proyecto / zona', 'Sitio', 'Nombre', 'Tarea', 'Técnicos', 'Estado', 'Horas', 'Resultado'], ...data.offHours.map((v) => [v.day, v.project, v.siteCode, v.siteName, v.taskCode, v.technicians.join(' / '), v.status, v.hours, v.outcome])],
   };
