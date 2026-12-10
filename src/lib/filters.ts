@@ -24,7 +24,7 @@ export function projectZone(project: string) {
   const type = /\bMPC\b|preventiv/i.test(rest) ? "PREVENTIVO" : /\bMCC|correctiv/i.test(rest) ? "CORRECTIVO" : "OTRO";
   return { zone, type };
 }
-export const selectedZones =(places: string[]) => new Set(places.map(placeZone));
+export const selectedZones = (places: string[]) => new Set(places.map(placeZone));
 
 /**
  * Whether a record of `zone` passes the ticked places. `subZone` undefined means the screen does not know sub-zones
