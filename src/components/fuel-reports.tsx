@@ -301,7 +301,7 @@ function WeeklyReport({ initialWeek }: { initialWeek: string }) {
         <thead><tr><th>Zona · subzona</th><th>Cargas</th><th>Generador (L)</th><th>Camioneta (L)</th><th>BIM (L)</th><th>Dónde se usó (Sytex)</th><th>Queda en stock (L)</th></tr></thead>
         <tbody>{current.data.groups.map(g => <tr key={g.zone + '|' + g.subZone}>
           <td><b>{g.zone}</b>{g.subZone ? ' · ' + g.subZone : ''}</td><td>{g.loads}</td><td>{fmt(g.byOperation.GENERADOR)}</td><td>{fmt(g.byOperation.VEHICULO)}</td><td>{fmt(g.byOperation.BIDON)}</td>
-          <td style={{ textAlign: 'left' }}>{g.used.length ? g.used.map(u => <div key={u.siteCode}>{u.siteCode}{u.siteName ? ' · ' + u.siteName : ''}: {u.liters ? fmt(u.liters) + ' L' : 'sin declarar todavía'}</div>) : '—'}</td>
+          <td style={{ textAlign: 'left' }}>{g.used.length ? g.used.map(u => <div key={u.siteCode} style={{ marginBottom: 4 }}><b>{u.siteCode}{u.siteName ? ' · ' + u.siteName : ''}</b>{u.forms.length ? u.forms.map(f => <div key={f.code}>{f.code}{f.date ? ' (' + day(f.date) + ')' : ''}: {fmt(f.liters)} L</div>) : <div>Sin formulario de Sytex esa semana</div>}</div>) : '—'}</td>
           <td><b style={g.stock > FUEL_REMAINDER_TOLERANCE ? { color: '#b24b42' } : undefined}>{fmt(g.stock)}</b></td>
         </tr>)}</tbody>
       </table></div>

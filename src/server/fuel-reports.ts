@@ -308,15 +308,18 @@ export async function weeklyFuelReport(db: FuelDb, user: User, day: string, now 
     if (l.operation === 'GENERADOR' && l.site_code) siteGroup.set(siteCodeKey(l.site_code), { zone: l.zone, subZone: l.sub_zone, name: l.site_name, code: l.site_code });
   }
   // Where it was used: gas oil Sytex declares that week at the sites loaded that week.
-  const used = new Map<string, number>();
+  const used = new Map<string, { code: string; date: string | null; liters: number }[]>();
   for (const u of fuelLoadsFromAnswers(await sytexAnswersForSites(db, [...siteGroup.keys()]))) {
-    if (!fuelInDateRange(u.date ?? u.reportedAt ?? null, { from, to })) continue;
-    const key = siteCodeKey(u.siteCode.toUpperCase());
-    used.set(key, round((used.get(key) ?? 0) + (u.liters ?? 0)));
+    const date = u.date ?? u.reportedAt ?? null;
+    if (!fuelInDateRange(date, { from, to })) continue;
+    const key = siteCodeKey(u.siteCode.toUpperCase()), forms = used.get(key) ?? [];
+    const form = forms.find(f => f.code === u.formCode);
+    if (form) form.liters = round(form.liters + (u.liters ?? 0)); else forms.push({ code: u.formCode, date: date ? date.slice(0, 10) : null, liters: round(u.liters ?? 0) });
+    used.set(key, forms);
   }
   for (const [key, site] of siteGroup) {
-    const liters = used.get(key) ?? 0, g = group(site.zone, site.subZone);
-    g.used.push({ siteCode: site.code, siteName: site.name, liters }); g.usedLiters = round(g.usedLiters + liters);
+    const forms = (used.get(key) ?? []).sort((a, b) => (a.date ?? '').localeCompare(b.date ?? '')), liters = round(forms.reduce((n, f) => n + f.liters, 0)), g = group(site.zone, site.subZone);
+    g.used.push({ siteCode: site.code, siteName: site.name, liters, forms }); g.usedLiters = round(g.usedLiters + liters);
   }
   // Stock: what is left today of every generator load up to the end of that week.
   const { remaining } = await loadRemainders(db, {}, now);

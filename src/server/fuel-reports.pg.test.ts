@@ -112,12 +112,17 @@ it('reports a week by zone and sub-zone: loaded, where Sytex says it was used an
   await create(tech, { siteCode: null, sytexForm: 'FO-26-400004', subZone: 'Metán', ticketNumber: '51' }, jpeg(51));
   await create(tech, { siteCode: 'ST9', sytexForm: 'FO-26-777777', subZone: 'Metán', liters: 40, ticketNumber: '52' }, jpeg(52));
   await create(tech, { operation: 'VEHICULO', siteCode: null, sytexForm: null, vehiclePlate: 'AB123CD', odometerKm: 1000, ticketNumber: '53' }, jpeg(53));
+  await db.query("INSERT INTO sytex_site_answers(import_id,form_code,site_code,topic,grupo,indice,pregunta,respuesta,reported_at) VALUES (2,'FO-26-400006','ST00444','COMBUSTIBLE','Tanque','1','CANTIDAD DE LITROS DE COMBUSTIBLE CARGADOS','30','2026-12-05T10:00:00')", []);
   const r = await weeklyFuelReport(db, admin, '2026-12-03', new Date('2026-12-20T12:00:00Z'));
   expect([r.from, r.to]).toEqual(['2026-11-30', '2026-12-06']);
   const metan = r.groups.find(g => g.subZone === 'Metán')!;
   // ST444 is used later (150 L declared on 7 and 8 December), so nothing of it is left; ST9 has no form declaring its 40 L.
-  expect(metan).toMatchObject({ loads: 2, liters: 140, byOperation: { GENERADOR: 140, VEHICULO: 0, BIDON: 0 }, usedLiters: 0, stock: 40 });
+  expect(metan).toMatchObject({ loads: 2, liters: 140, byOperation: { GENERADOR: 140, VEHICULO: 0, BIDON: 0 }, usedLiters: 30, stock: 40 });
   expect(metan.used.map(u => u.siteCode).sort()).toEqual(['ST009', 'ST444']);
+  expect(metan.used.find(u => u.siteCode === 'ST444')!.forms).toEqual([{ code: 'FO-26-400006', date: '2026-12-05', liters: 30 }]);
+  expect(metan.used.find(u => u.siteCode === 'ST009')!.forms).toEqual([]);
+  const later = await weeklyFuelReport(db, admin, '2026-12-07', new Date('2026-12-20T12:00:00Z'));
+  expect(later.groups.find(g => g.subZone === 'Metán')?.used ?? []).toEqual([]);
   expect(r.groups.find(g => g.subZone === '')).toMatchObject({ loads: 1, byOperation: { GENERADOR: 0, VEHICULO: 100, BIDON: 0 } });
   // The following week Sytex declares 150 L used at ST444.
   const next = await weeklyFuelReport(db, admin, '2026-12-08', new Date('2026-12-20T12:00:00Z'));
