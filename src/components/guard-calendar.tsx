@@ -92,7 +92,7 @@ export function GuardCalendar({ data, month, onMonthChange, onSaved, loadError }
     </div>
     {active && active.dayStorageReady === false && <p className={s.warn}>El calendario por día todavía necesita su tabla en la base (se crea con el próximo despliegue). Se muestran las cuadrillas cargadas por período.</p>}
     {conflicts.length > 0 && <p className={s.warn}>Atención: {conflicts.map(c => c.technician + ' el ' + formatOperationalDate(c.day) + ' (' + c.places.join(' y ') + ')').join('; ')}. Está de guardia en dos lugares el mismo día; cuenta una sola vez.</p>}
-    {programOpen && editable && <ProgramForm zone={zone} subZone={subZone} month={month} onDuty={onDuty} crews={placeCrews} technicians={data?.technicians ?? []} calendar={calendar}
+    {programOpen && editable && <ProgramForm key={zone + "|" + subZone + "|" + month} zone={zone} subZone={subZone} month={month} onDuty={onDuty} crews={placeCrews} technicians={data?.technicians ?? []} calendar={calendar}
       onDone={(z, sz) => { choose({ zone: z, subZone: sz }); onSaved(); }} onClose={() => setProgramOpen(false)}/>}
     <div className={s.legend}>
       <span><i style={{ background: '#fff8eb' }}/>Sábado o domingo</span><span><i style={{ background: '#fdeeee' }}/>Feriado</span>
