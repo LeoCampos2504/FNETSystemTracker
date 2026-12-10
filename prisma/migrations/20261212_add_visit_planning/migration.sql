@@ -26,6 +26,15 @@ CREATE TABLE "ops_visit_plans" (
   "rescheduled_from" UUID REFERENCES "ops_visit_reschedules"("id"),
   "created_at" TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+CREATE TABLE "ops_visit_auto" (
+  "visit_id" UUID PRIMARY KEY REFERENCES "ops_visits"("id") ON DELETE CASCADE,
+  "status" TEXT NOT NULL CHECK ("status" IN ('REALIZADO','CON_PENDIENTES','CANCELADO')),
+  "form_status" TEXT NOT NULL DEFAULT '',
+  "reason" TEXT NOT NULL DEFAULT '',
+  "applied_at" TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  "overridden_by" UUID REFERENCES "app_users"("id"),
+  "overridden_at" TIMESTAMPTZ
+);
 CREATE INDEX "idx_ops_visit_reschedules_tray" ON "ops_visit_reschedules" ("status", "zone");
 CREATE INDEX "idx_ops_visit_reschedules_original_day" ON "ops_visit_reschedules" ("original_day");
 CREATE INDEX "idx_ops_visit_reschedules_new_day" ON "ops_visit_reschedules" ("new_day");

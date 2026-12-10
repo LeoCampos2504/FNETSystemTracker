@@ -240,6 +240,7 @@ function VisitRow({ visit: v, day, act }: { visit: PlannedVisit; day: string; ac
         {v.addedDuringDay && <span className={s.pill + ' ' + s.added}>Agregado en el día</span>}
         {v.rescheduledFrom && <span className={s.pill + ' ' + s.waiting} title={v.rescheduledFrom.reason}>Reprogramado del {shortDay(v.rescheduledFrom.originalDay)}</span>}
         {v.shift === 'FUERA_DE_HORARIO' && <span className={s.pill}>Fuera de horario</span>}
+        {v.auto && <span className={s.pill + ' ' + s.auto} title={'Lo cambió la app según el formulario de Sytex' + (v.auto.formStatus ? ' (' + v.auto.formStatus + ')' : '') + '. Podés deshacerlo o cambiarlo.'}>Automático (Sytex)</span>}
         <span className={s.pill + ' ' + (v.status === 'CANCELADO' ? s.notDone : ['REALIZADO', 'CON_PENDIENTES'].includes(v.status) ? s.done : s.open)}>{planStatusLabels[v.status]}</span>
         {v.reschedule && <span className={s.pill + ' ' + s.waiting}>{v.reschedule.status === 'REPROGRAMADO' && v.reschedule.newDay ? 'Reprogramado al ' + shortDay(v.reschedule.newDay) : rescheduleLabels[v.reschedule.status]}</span>}
       </div>
@@ -303,7 +304,7 @@ function TrayItem({ item: r, act, today }: { item: RescheduleItem; act: Act; tod
       <div className={s.rowMeta}>
         <span className={s.type + ' ' + (s[r.taskType] ?? '')}>{visitTypeLabels[r.taskType] ?? r.taskType}</span>
         {r.taskCode && (r.formLink ? <a href={r.formLink} target="_blank" rel="noopener noreferrer">{r.taskCode} ↗</a> : <span>{r.taskCode}</span>)}
-        <span>No realizado el {dmy(r.originalDay)}</span>{r.technicians.length > 0 && <span>· {r.technicians.join(' / ')}</span>}
+        <span>No realizado el {dmy(r.originalDay)}</span>{r.auto && <span className={s.pill + ' ' + s.auto}>Automático (Sytex)</span>}{r.technicians.length > 0 && <span>· {r.technicians.join(' / ')}</span>}
       </div>
       <p className={s.outcome}>Motivo: {r.reason}</p>
     </div>

@@ -22,11 +22,15 @@ export type PlannedVisit = {
   reschedule: { id: string; status: RescheduleStatus; reason: string; newDay: string | null; version: number } | null;
   /** Set when the visit comes from the tray: the day it was originally planned and why it was not done. */
   rescheduledFrom: { id: string; originalDay: string; reason: string } | null;
+  /** Result applied automatically from the Sytex form, until the coordinator changes it. */
+  auto?: { status: VisitStatus; formStatus: string; at: string } | null;
 };
 export type RescheduleItem = {
   id: string; visitId: string; zone: string; subZone: string; project: string; siteCode: string; siteName: string; taskType: string; taskCode: string;
   formLink: string | null; technicians: string[]; originalDay: string; reason: string; status: RescheduleStatus; newDay: string | null; note: string;
   version: number; createdAt: string; createdBy: string; resolvedAt: string | null; resolvedBy: string | null;
+  /** Sent to the tray by Sytex (form not in review at 18:00), not by a coordinator. */
+  auto?: boolean;
 };
 export type SiteForm = { code: string; type: string; project: string; zone: string; subZone: string; description: string; technicians: string[]; status: string; planDate: string | null; formLink: string | null };
 export type SiteLookup = {

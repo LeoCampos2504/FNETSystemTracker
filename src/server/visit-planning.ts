@@ -3,7 +3,7 @@ import type { User } from '@/contracts';
 import type { VisitShift, VisitStatus } from '@/contracts/operations';
 import { siteCodeKey } from '@/lib/filters';
 import { sytexFormLink } from '@/lib/intra-transactions';
-import { reportSummary, siteCodeCandidates, typeOfProject, zoneOf, type PlannedVisit, type PlanningInput, type PlanningReport, type PlanningZone, type RescheduleItem, type RescheduleStatus, type SiteForm, type SiteLookup } from '@/lib/visit-planning';
+import { argentinaToday, reportSummary, shiftDay, siteCodeCandidates, typeOfProject, zoneOf, type PlannedVisit, type PlanningInput, type PlanningReport, type PlanningZone, type RescheduleItem, type RescheduleStatus, type SiteForm, type SiteLookup } from '@/lib/visit-planning';
 import { SupplyError } from '@/server/services/supply-control';
 
 /**
@@ -90,12 +90,12 @@ async function siteForms(db: PlanDb, codes: string[], byCode?: string): Promise<
   }).sort((a, b) => (b.planDate ?? '').localeCompare(a.planDate ?? '') || b.code.localeCompare(a.code)) as (SiteForm & { siteCode: string; siteName: string })[];
 }
 
-type TrayRow = { id: string; visit_id: string; zone: string; sub_zone: string; project: string; site_code: string; site_name: string; task_type: string; task_code: string; form_link: string | null; technicians: string[]; original_day: string; reason: string; status: RescheduleStatus; new_day: string | null; note: string; version: number; created_at: string; created_by: string; resolved_at: string | null; resolved_by: string | null };
+type TrayRow = { id: string; visit_id: string; zone: string; sub_zone: string; project: string; site_code: string; site_name: string; task_type: string; task_code: string; form_link: string | null; technicians: string[]; original_day: string; reason: string; status: RescheduleStatus; new_day: string | null; note: string; version: number; created_at: string; created_by: string; resolved_at: string | null; resolved_by: string | null; auto: boolean | null };
 const traySelect = `SELECT r.id, r.visit_id, r.zone, r.sub_zone, r.project, r.site_code, v.site_name, v.task_type, v.task_code, p.form_link, v.technicians, ${dayText('r.original_day')} AS original_day,
-    r.reason, r.status, ${dayText('r.new_day')} AS new_day, r.resolution_note AS note, r.version, ${iso('r.created_at')} AS created_at, cu.name AS created_by, ${iso('r.resolved_at')} AS resolved_at, ru.name AS resolved_by
-  FROM ops_visit_reschedules r JOIN ops_visits v ON v.id=r.visit_id LEFT JOIN ops_visit_plans p ON p.visit_id=r.visit_id
+    r.reason, r.status, ${dayText('r.new_day')} AS new_day, r.resolution_note AS note, r.version, ${iso('r.created_at')} AS created_at, cu.name AS created_by, ${iso('r.resolved_at')} AS resolved_at, ru.name AS resolved_by, (a.visit_id IS NOT NULL AND a.status='CANCELADO') AS auto
+  FROM ops_visit_reschedules r JOIN ops_visits v ON v.id=r.visit_id LEFT JOIN ops_visit_plans p ON p.visit_id=r.visit_id LEFT JOIN ops_visit_auto a ON a.visit_id=r.visit_id
   LEFT JOIN app_users cu ON cu.id=r.created_by LEFT JOIN app_users ru ON ru.id=r.resolved_by`;
-const mapTray = (r: TrayRow): RescheduleItem => ({ id: r.id, visitId: r.visit_id, zone: r.zone, subZone: r.sub_zone, project: r.project, siteCode: r.site_code, siteName: r.site_name, taskType: r.task_type, taskCode: r.task_code, formLink: r.form_link, technicians: r.technicians ?? [], originalDay: r.original_day, reason: r.reason, status: r.status, newDay: r.new_day, note: r.note, version: Number(r.version), createdAt: r.created_at, createdBy: r.created_by ?? '', resolvedAt: r.resolved_at, resolvedBy: r.resolved_by });
+const mapTray = (r: TrayRow): RescheduleItem => ({ id: r.id, visitId: r.visit_id, zone: r.zone, subZone: r.sub_zone, project: r.project, siteCode: r.site_code, siteName: r.site_name, taskType: r.task_type, taskCode: r.task_code, formLink: r.form_link, technicians: r.technicians ?? [], originalDay: r.original_day, reason: r.reason, status: r.status, newDay: r.new_day, note: r.note, version: Number(r.version), createdAt: r.created_at, createdBy: r.created_by ?? '', resolvedAt: r.resolved_at, resolvedBy: r.resolved_by, auto: !!r.auto });
 
 /** Everything the planning row needs after typing only the site code. */
 export async function lookupSite(db: PlanDb, user: User, site: string, day: string): Promise<SiteLookup> {
@@ -122,39 +122,43 @@ export async function lookupSite(db: PlanDb, user: User, site: string, day: stri
 
 type VisitDbRow = { id: string; day: string; project: string; site_code: string; site_name: string; task_type: string; task_code: string; technicians: string[]; status: VisitStatus; outcome: string; version: number; created_at: string;
   shift: VisitShift | null; zone: string | null; sub_zone: string | null; form_link: string | null; added_during_day: boolean | null; closed: boolean;
-  r_id: string | null; r_status: RescheduleStatus | null; r_reason: string | null; r_new_day: string | null; r_version: number | null; o_id: string | null; o_day: string | null; o_reason: string | null };
+  r_id: string | null; r_status: RescheduleStatus | null; r_reason: string | null; r_new_day: string | null; r_version: number | null; o_id: string | null; o_day: string | null; o_reason: string | null; a_status: VisitStatus | null; a_form_status: string | null; a_at: string | null };
 const visitSelect = `SELECT v.id, ${dayText('v.day')} AS day, v.project, v.site_code, v.site_name, v.task_type, v.task_code, v.technicians, v.status, v.outcome, v.version,
     ${iso('COALESCE(p.created_at, v.updated_at)')} AS created_at, s.shift, p.zone, p.sub_zone, p.form_link, p.added_during_day, (d.day IS NOT NULL) AS closed,
-    r.id AS r_id, r.status AS r_status, r.reason AS r_reason, ${dayText('r.new_day')} AS r_new_day, r.version AS r_version, o.id AS o_id, ${dayText('o.original_day')} AS o_day, o.reason AS o_reason
+    r.id AS r_id, r.status AS r_status, r.reason AS r_reason, ${dayText('r.new_day')} AS r_new_day, r.version AS r_version, o.id AS o_id, ${dayText('o.original_day')} AS o_day, o.reason AS o_reason, a.status AS a_status, a.form_status AS a_form_status, ${iso('a.applied_at')} AS a_at
   FROM ops_visits v LEFT JOIN ops_visit_shifts s ON s.visit_id=v.id LEFT JOIN ops_visit_plans p ON p.visit_id=v.id
   LEFT JOIN ops_visit_reschedules r ON r.visit_id=v.id LEFT JOIN ops_visit_reschedules o ON o.id=p.rescheduled_from
-  LEFT JOIN ops_days d ON d.day=v.day AND d.project=v.project`;
+  LEFT JOIN ops_days d ON d.day=v.day AND d.project=v.project LEFT JOIN ops_visit_auto a ON a.visit_id=v.id AND a.overridden_at IS NULL`;
 const mapVisit = (r: VisitDbRow): PlannedVisit => ({
   id: r.id, day: r.day, zone: r.zone || zoneOf(r.project), subZone: r.sub_zone ?? '', project: r.project, siteCode: r.site_code, siteName: r.site_name, taskType: r.task_type, taskCode: r.task_code,
   formLink: r.form_link, technicians: r.technicians ?? [], status: r.status, outcome: r.outcome, shift: r.shift ?? 'LABORAL', version: Number(r.version), addedDuringDay: !!r.added_during_day, closed: !!r.closed, createdAt: r.created_at,
   reschedule: r.r_id ? { id: r.r_id, status: r.r_status!, reason: r.r_reason ?? '', newDay: r.r_new_day, version: Number(r.r_version) } : null,
   rescheduledFrom: r.o_id ? { id: r.o_id, originalDay: r.o_day!, reason: r.o_reason ?? '' } : null,
+  auto: r.a_status ? { status: r.a_status, formStatus: r.a_form_status ?? '', at: r.a_at ?? '' } : null,
 });
 const assertRange = (from: string, to: string) => { const days = (Date.parse(to) - Date.parse(from)) / 86400000; if (!(days >= 0 && days <= 31)) fail('INPUT_INVALID', 422); };
 
 /** Visits of the requested days (at most a month) and zone; empty zone = every zone. */
-export async function plannedVisits(db: PlanDb, user: User, from: string, to: string, zone = ''): Promise<PlannedVisit[]> {
+export async function plannedVisits(db: PlanDb, user: User, from: string, to: string, zone = '', now = new Date()): Promise<PlannedVisit[]> {
   await assertPlanner(db, user); assertRange(from, to);
+  await applySytexStatus(db, user, from, to, now);
   const rows = await db.query<VisitDbRow>(`${visitSelect} WHERE v.day BETWEEN $1::date AND $2::date ORDER BY v.day, p.created_at NULLS FIRST, v.site_code`, [from, to]);
   return rows.map(mapVisit).filter(v => !zone || v.zone === zone);
 }
 
 /** Pending sites of the tray plus what was resolved in the last 30 days (history). */
-export async function rescheduleTray(db: PlanDb, user: User, zone = '') {
+export async function rescheduleTray(db: PlanDb, user: User, zone = '', now = new Date()) {
   await assertPlanner(db, user);
+  // The tray also receives the visits of the last week whose form was never sent to review.
+  const today = argentinaToday(now); await applySytexStatus(db, user, shiftDay(today, -7), today, now);
   const params: unknown[] = zone ? [zone] : [];
   const pending = await db.query<TrayRow>(`${traySelect} WHERE r.status='PENDIENTE'${zone ? ' AND r.zone=$1' : ''} ORDER BY r.original_day, r.created_at`, params);
   const resolved = await db.query<TrayRow>(`${traySelect} WHERE r.status<>'PENDIENTE' AND r.resolved_at >= CURRENT_TIMESTAMP - interval '30 days'${zone ? ' AND r.zone=$1' : ''} ORDER BY r.resolved_at DESC LIMIT 100`, params);
   return { pending: pending.map(mapTray), resolved: resolved.map(mapTray) };
 }
 
-export async function planningReport(db: PlanDb, user: User, from: string, to: string, zone = ''): Promise<PlanningReport> {
-  const visits = await plannedVisits(db, user, from, to, zone);
+export async function planningReport(db: PlanDb, user: User, from: string, to: string, zone = '', now = new Date()): Promise<PlanningReport> {
+  const visits = await plannedVisits(db, user, from, to, zone, now);
   const reschedules = (await db.query<TrayRow>(`${traySelect} WHERE (r.original_day BETWEEN $1::date AND $2::date OR r.new_day BETWEEN $1::date AND $2::date) ORDER BY r.original_day, r.site_code`, [from, to])).map(mapTray).filter(r => !zone || r.zone === zone);
   return { from, to, zone, visits, reschedules, ...reportSummary(visits) };
 }
@@ -230,6 +234,7 @@ export async function updatePlannedVisit(db: PlanDb, user: User, input: Extract<
     if (r) await db.query(`DELETE FROM ops_visit_reschedules WHERE visit_id=$1::uuid AND status='PENDIENTE'`, [row.id]);
   }
   const technicians = input.technicians ? cleanTechnicians(input.technicians) : row.technicians;
+  await overrideAuto(db, user, row.id);
   await db.query('UPDATE ops_visits SET status=$2, outcome=$3, technicians=$4::jsonb, updated_by=$5::uuid, updated_at=CURRENT_TIMESTAMP, version=version+1 WHERE id=$1::uuid', [row.id, input.status, input.outcome, JSON.stringify(technicians), user.id]);
   if (input.subZone !== undefined) await db.query(`INSERT INTO ops_visit_plans(visit_id,zone,sub_zone) VALUES ($1::uuid,$2,$3) ON CONFLICT (visit_id) DO UPDATE SET sub_zone=EXCLUDED.sub_zone`, [row.id, row.zone || zoneOf(row.project), input.subZone.trim()]);
   await audit(db, user, row.id, 'VISIT_UPDATED', input);
@@ -243,6 +248,7 @@ export async function markNotDone(db: PlanDb, user: User, input: Extract<Plannin
   if ((await db.query('SELECT 1 FROM ops_visit_reschedules WHERE visit_id=$1::uuid', [row.id])).length) fail('ALREADY_RESCHEDULED');
   if (['REALIZADO', 'CON_PENDIENTES'].includes(row.status)) fail('VISIT_ALREADY_DONE', 422);
   const reason = input.reason.trim(), id = randomUUID();
+  await overrideAuto(db, user, row.id);
   await db.query(`UPDATE ops_visits SET status='CANCELADO', outcome=$2, updated_by=$3::uuid, updated_at=CURRENT_TIMESTAMP, version=version+1 WHERE id=$1::uuid`, [row.id, reason, user.id]);
   await db.query(`INSERT INTO ops_visit_reschedules(id,visit_id,zone,sub_zone,project,site_code,original_day,reason,created_by) VALUES ($1::uuid,$2::uuid,$3,$4,$5,$6,$7::date,$8,$9::uuid)`,
     [id, row.id, row.zone || zoneOf(row.project), row.sub_zone ?? '', row.project, row.site_code, row.day, reason, user.id]);
@@ -280,6 +286,59 @@ export async function removeVisit(db: PlanDb, user: User, input: Extract<Plannin
   await db.query('DELETE FROM ops_visits WHERE id=$1::uuid AND version=$2', [row.id, input.version]);
   await audit(db, user, row.id, 'VISIT_REMOVED', { day: row.day, project: row.project, siteCode: row.site_code, taskCode: row.task_code });
   return { removed: true };
+}
+
+/** The coordinator touched the visit: the automatic Sytex result no longer applies nor shows, and is never applied again. */
+async function overrideAuto(db: PlanDb, user: User, visitId: string) {
+  await db.query('UPDATE ops_visit_auto SET overridden_by=$2::uuid, overridden_at=CURRENT_TIMESTAMP WHERE visit_id=$1::uuid AND overridden_at IS NULL', [visitId, user.id]);
+}
+
+export const AUTO_NOT_SENT_REASON = 'Formulario sin enviar a revisión a las 18:00';
+const IN_REVIEW = /^(en revisi|to review|para revisar|in review|enviad|submitted|sent|aprobad|approved)/i;
+const WITH_PENDINGS = /^(aprobad[ao]s?\s+con\s+pendiente|approved with)/i;
+/** What Sytex says about a planned visit: done (in review or later), done with pendings, or still open. */
+export function sytexOutcome(form: { status: string | null; reviewed: boolean }): 'REALIZADO' | 'CON_PENDIENTES' | null {
+  const status = (form.status ?? '').trim();
+  if (WITH_PENDINGS.test(status)) return 'CON_PENDIENTES';
+  return form.reviewed || IN_REVIEW.test(status) ? 'REALIZADO' : null;
+}
+/** 18:00 in Argentina (UTC-3, no daylight saving) of the visit day. */
+export const reviewDeadline = (day: string) => new Date(day + 'T18:00:00-03:00');
+
+/**
+ * Lazy Sytex transitions, run when a day, week, report or tray is read (no cron, no polling). Only visits still
+ * planned or in progress, with a Sytex form, never changed automatically before and of an open day. Every write
+ * checks the version and the status in the same statement, so concurrent reads apply it once.
+ */
+export async function applySytexStatus(db: PlanDb, user: User, from: string, to: string, now = new Date()) {
+  const open = await db.query<{ id: string; day: string; version: number; task_code: string; project: string }>(`SELECT v.id, ${dayText('v.day')} AS day, v.version, v.task_code, v.project FROM ops_visits v
+    WHERE v.day BETWEEN $1::date AND $2::date AND v.status IN ('PLANIFICADO','EN_CURSO') AND v.task_code<>''
+      AND NOT EXISTS (SELECT 1 FROM ops_visit_auto a WHERE a.visit_id=v.id) AND NOT EXISTS (SELECT 1 FROM ops_days d WHERE d.day=v.day AND d.project=v.project)`, [from, to]);
+  if (!open.length) return 0;
+  const forms = await db.query<{ code: string; status: string | null; reviewed: boolean }>(`SELECT codigo AS code, estado AS status, (en_revision_el IS NOT NULL OR enviado_el IS NOT NULL OR aprobado_el IS NOT NULL) AS reviewed FROM preventivos WHERE codigo=ANY($1::text[])
+    UNION ALL SELECT codigo, estado, (en_revision_el IS NOT NULL OR enviado_el IS NOT NULL OR aprobado_el IS NOT NULL) FROM correctivos WHERE codigo=ANY($1::text[])`, [[...new Set(open.map(v => v.task_code))]]);
+  const byCode = new Map(forms.map(f => [f.code, f]));
+  let changed = 0;
+  for (const v of open) {
+    const form = byCode.get(v.task_code); if (!form) continue;
+    const outcome = sytexOutcome(form), formStatus = (form.status ?? '').trim();
+    const guard = `UPDATE ops_visits SET status=$3, outcome=$4, updated_by=$5::uuid, updated_at=CURRENT_TIMESTAMP, version=version+1
+      WHERE id=$1::uuid AND version=$2 AND status IN ('PLANIFICADO','EN_CURSO') AND NOT EXISTS (SELECT 1 FROM ops_visit_auto x WHERE x.visit_id=ops_visits.id)
+        AND NOT EXISTS (SELECT 1 FROM ops_days d WHERE d.day=ops_visits.day AND d.project=ops_visits.project) RETURNING id, project, site_code, day`;
+    const event = `ev AS (INSERT INTO ops_events(id,resource_key,action,actor_id,detail) SELECT $7::uuid, id::text, 'VISIT_AUTO_SYTEX', $5::uuid, jsonb_build_object('status',$3::text,'formCode',$8::text,'formStatus',$6::text,'automatic',true) FROM upd)`;
+    if (outcome) {
+      const done = await db.query(`WITH upd AS (${guard}), au AS (INSERT INTO ops_visit_auto(visit_id,status,form_status,reason) SELECT id,$3,$6,$4 FROM upd), ${event} SELECT id FROM upd`,
+        [v.id, Number(v.version), outcome, `Automático (Sytex): ${v.task_code} ${formStatus || 'en revisión'}`, user.id, formStatus, randomUUID(), v.task_code]);
+      changed += done.length;
+    } else if (now >= reviewDeadline(v.day)) {
+      const done = await db.query(`WITH upd AS (${guard}), au AS (INSERT INTO ops_visit_auto(visit_id,status,form_status,reason) SELECT id,$3,$6,$4 FROM upd), ${event},
+        rs AS (INSERT INTO ops_visit_reschedules(id,visit_id,zone,sub_zone,project,site_code,original_day,reason,created_by)
+          SELECT $9::uuid, upd.id, COALESCE(NULLIF(p.zone,''),$10), COALESCE(p.sub_zone,''), upd.project, upd.site_code, upd.day, $4, $5::uuid FROM upd LEFT JOIN ops_visit_plans p ON p.visit_id=upd.id) SELECT id FROM upd`,
+        [v.id, Number(v.version), 'CANCELADO', AUTO_NOT_SENT_REASON, user.id, formStatus, randomUUID(), v.task_code, randomUUID(), zoneOf(v.project)]);
+      changed += done.length;
+    }
+  }
+  return changed;
 }
 
 export async function applyPlanning(db: PlanDb, user: User, input: PlanningInput) {

@@ -69,7 +69,7 @@
 .zoneHead h2 { margin:0; font-size:18px; letter-spacing:-.01em; }
 .zoneTotals { display:flex; gap:6px; flex-wrap:wrap; }
 .pill { display:inline-flex; align-items:center; gap:4px; border-radius:999px; padding:2px 9px; font-size:12px; font-weight:600; background:#eef1f7; color:#4d5a72; white-space:nowrap; }
-.pill.done { background:#e6f6ee; color:#1f7a5c; } .pill.notDone { background:#fdeceb; color:#a8352c; } .pill.added { background:#f2eafd; color:#7440b8; } .pill.open { background:#eaf0fc; color:#2a4fa8; } .pill.waiting { background:#fff2d9; color:#8a5a08; }
+.pill.done { background:#e6f6ee; color:#1f7a5c; } .pill.notDone { background:#fdeceb; color:#a8352c; } .pill.added { background:#f2eafd; color:#7440b8; } .pill.open { background:#eaf0fc; color:#2a4fa8; } .pill.waiting { background:#fff2d9; color:#8a5a08; } .pill.auto { background:#e8f4fb; color:#1f6488; border:1px dashed #9cc9e0; }
 .subZone { padding:10px 16px 14px; }
 .subZone + .subZone { border-top:1px dashed #e3e7f0; }
 .subZone h3 { margin:2px 0 8px; font-size:13px; text-transform:uppercase; letter-spacing:.06em; color:#5d6c84; }
