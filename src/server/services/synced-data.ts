@@ -6,6 +6,8 @@ import { getFuelData, getPendingBySites, getPendingData } from "@/server/service
 import { normalizeQuoteStatus } from "@/lib/quote-status";
 import { splitTechnicianAssignments } from "@/lib/technician-scoring";
 import { assignmentMapKey, listActiveTaskAssignments } from "@/server/services/task-assignments";
+import { cached, clearCache, SYNCED_CACHE_TTL_MS } from "@/server/memory-cache";
+import type { WorkspaceData } from "@/lib/workspace-data";
 
 type DateLike = Date | null;
 function iso(value: DateLike): string | null { return value?.toISOString() ?? null; }
@@ -107,53 +109,119 @@ export function formTask(row: FormTaskInput) {
     externalSource: ExternalSource.SYTEX, externalId: row.code, sourceUpdatedAt: row.syncedAt.toISOString(), externalUrl: row.link,
   };
 }
+
+/*
+ * Loaders. Each one reads only what its screens need and keeps the result for a minute (memory-cache), so the
+ * dashboard, the task list and the old per-resource endpoints share one read of the Sytex tables. `fresh` is the
+ * "Actualizar" button: it skips the kept copy. Internal assignments are always read again (small table, edited here).
+ */
+const CACHE = "synced:";
+/** Forgets every kept Sytex read, e.g. after a synchronization or an import wrote new rows. */
+export function clearSyncedCache() { clearCache(CACHE); }
+
+const taskColumns = {
+  id: true, codigo: true, nombre: true, descripcion: true, tarea: true, estado: true, proyecto: true, codigos_sitios_afectados: true, plantilla: true, fecha_plan: true,
+  creado_el: true, abierto_el: true, atributos: true, contratista_asignado: true, asignado_a: true, usuario_colaborador: true, cantidad_rechazos: true, enlace: true, sincronizado_el: true,
+  en_proceso_el: true, en_revision_el: true, enviado_el: true, aprobado_el: true, rechazado_el: true,
+} as const;
+
 /** Own table created by db:prepare-app: until it exists, tasks just come without sub-zone and real dates. */
 async function readTaskDates() {
   try { return await getPrismaClient().sytex_task_dates.findMany({ orderBy: [{ import: { importedAt: "asc" } }, { id: "asc" }] }); }
   catch { return []; }
 }
-async function getFormTasks(skip: Set<string>) {
-  const prisma = getPrismaClient();
-  const [contexts, states, links, dates] = await Promise.all([
-    prisma.sytex_supply_form_contexts.findMany({ include: { import: { select: { importedAt: true } } }, orderBy: [{ import: { importedAt: "asc" } }, { id: "asc" }] }),
-    prisma.sytex_form_states.findMany({ orderBy: [{ import: { importedAt: "asc" } }, { id: "asc" }] }),
-    prisma.sytex_form_links.findMany({ select: { code: true, link: true } }),
-    readTaskDates(),
-  ]);
-  const taskDates = new Map(dates.map((row) => [row.code, row]));
-  const latest = new Map(contexts.map((row) => [row.code, row])), state = new Map(states.map((row) => [row.code, row])), link = new Map(links.map((row) => [row.code, row.link]));
-  return [...latest.values()].filter((row) => !skip.has(row.code)).flatMap((row) => {
-    const task = formTask({ code: row.code, type: row.type, project: row.project, siteCode: row.siteCode, description: row.description, technicians: row.technicians, status: state.get(row.code)?.status ?? "", planDate: state.get(row.code)?.planDate ?? null, link: link.get(row.code) ?? null, syncedAt: row.import.importedAt, subZone: taskDates.get(row.code)?.subZone, requestedOn: taskDates.get(row.code)?.requestedOn, finishedOn: taskDates.get(row.code)?.finishedOn });
-    return task ? [task] : [];
-  });
+
+/** The Sytex tasks as stored (n8n tables plus the forms of the direct synchronization), read at most once a minute. */
+export function loadTaskSources(fresh = false) {
+  return cached(CACHE + "task-sources", SYNCED_CACHE_TTL_MS, async () => {
+    const prisma = getPrismaClient();
+    const [correctivos, preventivos, contexts, states, links, dates] = await Promise.all([
+      prisma.correctivos.findMany({ select: { ...taskColumns, aprobado_con_pendientes_el: true }, orderBy: { actualizado_bd: "desc" } }),
+      prisma.preventivos.findMany({ select: taskColumns, orderBy: { actualizado_bd: "desc" } }),
+      prisma.sytex_supply_form_contexts.findMany({ include: { import: { select: { importedAt: true } } }, orderBy: [{ import: { importedAt: "asc" } }, { id: "asc" }] }),
+      prisma.sytex_form_states.findMany({ orderBy: [{ import: { importedAt: "asc" } }, { id: "asc" }] }),
+      prisma.sytex_form_links.findMany({ select: { code: true, link: true } }),
+      readTaskDates(),
+    ]);
+    // Later imports win: each map keeps the last row of a code.
+    const taskDates = new Map(dates.map((row) => [row.code, row]));
+    const latest = new Map(contexts.map((row) => [row.code, row])), state = new Map(states.map((row) => [row.code, row])), link = new Map(links.map((row) => [row.code, row.link]));
+    const skip = new Set([...correctivos, ...preventivos].map((row) => row.codigo));
+    const formTasks = [...latest.values()].filter((row) => !skip.has(row.code)).flatMap((row) => {
+      const task = formTask({ code: row.code, type: row.type, project: row.project, siteCode: row.siteCode, description: row.description, technicians: row.technicians, status: state.get(row.code)?.status ?? "", planDate: state.get(row.code)?.planDate ?? null, link: link.get(row.code) ?? null, syncedAt: row.import.importedAt, subZone: taskDates.get(row.code)?.subZone, requestedOn: taskDates.get(row.code)?.requestedOn, finishedOn: taskDates.get(row.code)?.finishedOn });
+      return task ? [task] : [];
+    });
+    return { correctivos, preventivos, formTasks, taskDates };
+  }, fresh);
 }
 
-export async function getSyncedCounts(): Promise<SyncedCounts> {
-  const prisma = getPrismaClient();
-  const [correctivos, preventivos, cotizaciones, insumos] = await Promise.all([prisma.correctivos.count(), prisma.preventivos.count(), prisma.cotizaciones.count(), prisma.insumos.count()]);
-  return { correctivos, preventivos, cotizaciones, insumos };
+/** Every task as the dashboard and the old endpoints show it (same shape and order as before). */
+export async function getSyncedTasks(fresh = false) {
+  const [{ correctivos, preventivos, formTasks }, internalAssignments] = await Promise.all([loadTaskSources(fresh), listActiveTaskAssignments()]);
+  return [
+    ...correctivos.map((row) => mapTask(row, TaskType.CORRECTIVE, internalAssignments.get(assignmentMapKey("CORRECTIVO", row.codigo)))),
+    ...preventivos.map((row) => mapTask(row, TaskType.PREVENTIVE, internalAssignments.get(assignmentMapKey("PREVENTIVO", row.codigo)))),
+    ...formTasks,
+  ];
 }
 
-export async function getSyncedData(): Promise<SyncedData> {
-  const prisma = getPrismaClient();
-  const [correctivos, preventivos, cotizaciones, insumos, counts, fuelData, pendingData, internalAssignments] = await Promise.all([
-    prisma.correctivos.findMany({ select: { id: true, codigo: true, nombre: true, descripcion: true, tarea: true, estado: true, proyecto: true, codigos_sitios_afectados: true, plantilla: true, fecha_plan: true, creado_el: true, abierto_el: true, atributos: true, contratista_asignado: true, asignado_a: true, usuario_colaborador: true, cantidad_rechazos: true, enlace: true, sincronizado_el: true }, orderBy: { actualizado_bd: "desc" } }),
-    prisma.preventivos.findMany({ select: { id: true, codigo: true, nombre: true, descripcion: true, tarea: true, estado: true, proyecto: true, codigos_sitios_afectados: true, plantilla: true, fecha_plan: true, creado_el: true, abierto_el: true, atributos: true, contratista_asignado: true, asignado_a: true, usuario_colaborador: true, cantidad_rechazos: true, enlace: true, sincronizado_el: true }, orderBy: { actualizado_bd: "desc" } }),
-    prisma.cotizaciones.findMany({ select: { id: true, codigo: true, estado: true, proyecto: true, proveedor: true, total: true, divisa: true, codigo_tarea: true, codigo_sitio: true, nombre_sitio: true, fecha_creacion: true, actualizado_bd: true, sincronizado_el: true, enlace: true }, orderBy: { actualizado_bd: "desc" } }),
-    prisma.insumos.findMany({ select: { id: true, formulario: true, grupo: true, indice: true, cantidad: true, descripcion: true, provisto_por: true, codigo_sitio: true, nombre_sitio: true, estado: true, imagen: true, ultima_edicion_el: true, sincronizado_el: true, raw_data: true }, orderBy: { actualizado_bd: "desc" } }),
-    getSyncedCounts(), getFuelData(), getPendingData(), listActiveTaskAssignments(),
+export function getSyncedCounts(fresh = false): Promise<SyncedCounts> {
+  return cached(CACHE + "counts", SYNCED_CACHE_TTL_MS, async () => {
+    const prisma = getPrismaClient();
+    const [correctivos, preventivos, cotizaciones, insumos] = await Promise.all([prisma.correctivos.count(), prisma.preventivos.count(), prisma.cotizaciones.count(), prisma.insumos.count()]);
+    return { correctivos, preventivos, cotizaciones, insumos };
+  }, fresh);
+}
+
+export async function getSyncedQuotes(fresh = false): Promise<PostgresQuote[]> {
+  const [{ correctivos }, quotes] = await Promise.all([
+    loadTaskSources(fresh),
+    cached(CACHE + "quotes", SYNCED_CACHE_TTL_MS, () => getPrismaClient().cotizaciones.findMany({ select: { id: true, codigo: true, estado: true, proyecto: true, proveedor: true, total: true, divisa: true, codigo_tarea: true, codigo_sitio: true, nombre_sitio: true, fecha_creacion: true, actualizado_bd: true, sincronizado_el: true, enlace: true }, orderBy: { actualizado_bd: "desc" } }), fresh),
   ]);
   const correctiveCodes = new Set(correctivos.map((row) => row.codigo));
-  const tasks = [...correctivos.map((row) => mapTask(row, TaskType.CORRECTIVE, internalAssignments.get(assignmentMapKey("CORRECTIVO", row.codigo)))), ...preventivos.map((row) => mapTask(row, TaskType.PREVENTIVE, internalAssignments.get(assignmentMapKey("PREVENTIVO", row.codigo)))), ...await getFormTasks(new Set([...correctivos, ...preventivos].map((row) => row.codigo)))];
-  const preventiveByForm = new Map(preventivos.map((row) => [row.codigo, row]));
-  const pendingBySite = await getPendingBySites(tasks.map((task) => task.siteCode));
-  const quotes: PostgresQuote[] = cotizaciones.map((row) => ({ id: row.id.toString(), code: row.codigo, status: quoteStatus(row.estado), sourceStatus: row.estado, syncedAt: row.sincronizado_el.toISOString(), zoneId: row.codigo_sitio ?? "Sin sitio informado", projectId: row.proyecto, supplier: row.proveedor, total: decimal(row.total), currency: row.divisa, taskCode: row.codigo_tarea, relatedCorrectiveCode: row.codigo_tarea && correctiveCodes.has(row.codigo_tarea) ? row.codigo_tarea : null, siteCode: row.codigo_sitio, siteName: row.nombre_sitio, createdAt: iso(row.fecha_creacion), updatedAt: row.actualizado_bd.toISOString(), link: row.enlace }));
-  const supplies: PostgresSupply[] = insumos.map((row) => ({
-    id: row.id.toString(), formulario: row.formulario, grupo: row.grupo, indice: row.indice, quantity: numberValue(row.cantidad), description: row.descripcion,
-    provider: row.provisto_por, siteCode: row.codigo_sitio, siteName: row.nombre_sitio, status: row.estado, image: row.imagen,
-    technician: jsonText(row.raw_data, ["tecnico", "technician", "asignado_a", "assigned_to", "responsable", "usuario_responsable"]) ?? preventiveByForm.get(row.formulario)?.asignado_a ?? null,
-    lastEditedBy: jsonText(row.raw_data, ["ultima_edicion_por", "last_edited_by", "edited_by", "updated_by", "editor"]), lastEditedAt: iso(row.ultima_edicion_el),
-    syncedAt: row.sincronizado_el.toISOString(),
-  }));
-  return { source: "postgresql", counts, tasks, quotes, insumos: supplies, fuel: fuelData.items, fuelMetrics: fuelData.metrics, pendientes: pendingData.items, pendingMetrics: pendingData.metrics, pendingBySite };
+  return quotes.map((row) => ({ id: row.id.toString(), code: row.codigo, status: quoteStatus(row.estado), sourceStatus: row.estado, syncedAt: row.sincronizado_el.toISOString(), zoneId: row.codigo_sitio ?? "Sin sitio informado", projectId: row.proyecto, supplier: row.proveedor, total: decimal(row.total), currency: row.divisa, taskCode: row.codigo_tarea, relatedCorrectiveCode: row.codigo_tarea && correctiveCodes.has(row.codigo_tarea) ? row.codigo_tarea : null, siteCode: row.codigo_sitio, siteName: row.nombre_sitio, createdAt: iso(row.fecha_creacion), updatedAt: row.actualizado_bd.toISOString(), link: row.enlace }));
+}
+
+/**
+ * Insumos are the only rows read with `raw_data` (the technician and the last editor live there). Only the insumos
+ * screens ask for them; the JSON is reduced to those two names right away and not kept.
+ */
+export function getSyncedSupplies(fresh = false): Promise<PostgresSupply[]> {
+  return cached(CACHE + "supplies", SYNCED_CACHE_TTL_MS, async () => {
+    const [{ preventivos }, insumos] = await Promise.all([
+      loadTaskSources(fresh),
+      getPrismaClient().insumos.findMany({ select: { id: true, formulario: true, grupo: true, indice: true, cantidad: true, descripcion: true, provisto_por: true, codigo_sitio: true, nombre_sitio: true, estado: true, imagen: true, ultima_edicion_el: true, sincronizado_el: true, raw_data: true }, orderBy: { actualizado_bd: "desc" } }),
+    ]);
+    const preventiveByForm = new Map(preventivos.map((row) => [row.codigo, row]));
+    return insumos.map((row) => ({
+      id: row.id.toString(), formulario: row.formulario, grupo: row.grupo, indice: row.indice, quantity: numberValue(row.cantidad), description: row.descripcion,
+      provider: row.provisto_por, siteCode: row.codigo_sitio, siteName: row.nombre_sitio, status: row.estado, image: row.imagen,
+      technician: jsonText(row.raw_data, ["tecnico", "technician", "asignado_a", "assigned_to", "responsable", "usuario_responsable"]) ?? preventiveByForm.get(row.formulario)?.asignado_a ?? null,
+      lastEditedBy: jsonText(row.raw_data, ["ultima_edicion_por", "last_edited_by", "edited_by", "updated_by", "editor"]), lastEditedAt: iso(row.ultima_edicion_el),
+      syncedAt: row.sincronizado_el.toISOString(),
+    }));
+  }, fresh);
+}
+
+const fuelData = (fresh: boolean) => cached(CACHE + "fuel", SYNCED_CACHE_TTL_MS, () => getFuelData(), fresh);
+const pendingData = (fresh: boolean) => cached(CACHE + "pending", SYNCED_CACHE_TTL_MS, () => getPendingData(), fresh);
+/** Open pendings of the sites that have tasks; the sites only change when the task sources do. */
+const pendingBySiteData = (fresh: boolean) => cached(CACHE + "pending-by-site", SYNCED_CACHE_TTL_MS, async () => {
+  const { correctivos, preventivos, formTasks } = await loadTaskSources(fresh);
+  return getPendingBySites([...correctivos.map((row) => siteLabel(row.codigos_sitios_afectados)), ...preventivos.map((row) => siteLabel(row.codigos_sitios_afectados)), ...formTasks.map((task) => task.siteCode)]);
+}, fresh);
+
+/**
+ * What the main screen needs (dashboard, zone lists, quotations): the tasks and quotations plus the fuel and
+ * pending metrics, without the insumos, the fuel loads or the pending rows themselves, which no part of it shows.
+ */
+export async function getWorkspaceData(fresh = false): Promise<WorkspaceData> {
+  const [counts, tasks, quotes, fuel, pending, pendingBySite] = await Promise.all([getSyncedCounts(fresh), getSyncedTasks(fresh), getSyncedQuotes(fresh), fuelData(fresh), pendingData(fresh), pendingBySiteData(fresh)]);
+  return { source: "postgresql", counts, tasks, quotes, fuelMetrics: fuel.metrics, pendingMetrics: pending.metrics, pendingBySite };
+}
+
+/** Everything, as /api/synced-data always returned it (kept for external readers such as the agent scripts). */
+export async function getSyncedData(fresh = false): Promise<SyncedData> {
+  const [workspace, insumos, fuel, pending] = await Promise.all([getWorkspaceData(fresh), getSyncedSupplies(fresh), fuelData(fresh), pendingData(fresh)]);
+  return { source: workspace.source, counts: workspace.counts, tasks: workspace.tasks, quotes: workspace.quotes, insumos, fuel: fuel.items, fuelMetrics: fuel.metrics, pendientes: pending.items, pendingMetrics: pending.metrics, pendingBySite: workspace.pendingBySite };
 }
