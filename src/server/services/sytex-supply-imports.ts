@@ -1,5 +1,6 @@
 import { getPrismaClient } from "@/server/prisma";
 import type { SytexSupplyExport } from "@/server/sytex-supply-export";
+import { clearSyncedCache } from "@/server/services/synced-data";
 
 const asDate = (value?: string) => value ? new Date(value + "T00:00:00Z") : null;
 
@@ -28,6 +29,8 @@ export async function saveSytexSupplyExport(parsed: SytexSupplyExport, fileHash:
       if (String((error as { message?: unknown })?.message ?? "").match(/sytex_task_dates|sytex_site_answers/)) return insert(false);
       throw error;
     });
+    // A manual import also changes the tasks the task list and dashboard keep for a minute.
+    clearSyncedCache();
     return { importId: saved.id, alreadyImported: false };
   } catch (error) {
     if (typeof error === "object" && error !== null && "code" in error && error.code === "P2002") {

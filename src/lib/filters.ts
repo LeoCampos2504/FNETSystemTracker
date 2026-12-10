@@ -18,6 +18,12 @@ export const placeKey = (zone: string, subZone?: string) => subZone === undefine
 export const placeZone = (place: string) => place.split("|")[0];
 /** "NOA - MPC Mantenimiento…" → "NOA". */
 export const zoneCode = (project: string) => { const cut = project.indexOf(" - "); return (cut > 0 ? project.slice(0, cut) : project).trim().toUpperCase(); };
+/** "NON - MPC Mantenimiento Preventivo Civil O&M" → zona NON, tipo PREVENTIVO. Shared by the screens and the server. */
+export function projectZone(project: string) {
+  const cut = project.indexOf(" - "), zone = (cut > 0 ? project.slice(0, cut) : project).trim().toUpperCase(), rest = cut > 0 ? project.slice(cut + 3) : "";
+  const type = /\bMPC\b|preventiv/i.test(rest) ? "PREVENTIVO" : /\bMCC|correctiv/i.test(rest) ? "CORRECTIVO" : "OTRO";
+  return { zone, type };
+}
 export const selectedZones = (places: string[]) => new Set(places.map(placeZone));
 
 /**

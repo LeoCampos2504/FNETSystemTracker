@@ -1,6 +1,6 @@
 "use client";
 import { useEffect,useMemo,useRef,useState } from 'react';
-import { placeMatches,selectedZones,type ZoneSelection } from '@/lib/filters';
+import { placeMatches,projectZone,selectedZones,type ZoneSelection } from '@/lib/filters';
 import { DateRangeFilter,setZoneSelection,useZoneSelection,ZonePlacesPicker } from './screen-filters';
 import type { OperationsCatalog } from '@/contracts/operations';
 import s from './operations.module.css';
@@ -59,11 +59,7 @@ export function ProjectPicker({options,selected,onChange,label='Agregar proyecto
 }
 const typeLabels:Record<string,string>={PREVENTIVO:'Preventivo',CORRECTIVO:'Correctivo',OTRO:'Otros'};
 /** "NON - MPC Mantenimiento Preventivo Civil O&M" → zona NON, tipo PREVENTIVO. */
-export function projectZone(project:string){
- const cut=project.indexOf(' - '),zone=(cut>0?project.slice(0,cut):project).trim().toUpperCase(),rest=cut>0?project.slice(cut+3):'';
- const type=/\bMPC\b|preventiv/i.test(rest)?'PREVENTIVO':/\bMCC|correctiv/i.test(rest)?'CORRECTIVO':'OTRO';
- return {zone,type};
-}
+export { projectZone };
 /** The Sytex project of a zone and kind of visit; when none matches the kind, any project of the zone. */
 export const pickProject=(projects:string[],zone:string,type:string)=>projects.find(p=>{const z=projectZone(p);return z.zone===zone&&z.type===type;})??projects.find(p=>projectZone(p).zone===zone)??projects[0]??'';
 export const projectLabel=(project:string)=>{const z=projectZone(project);return z.zone+' · '+typeLabels[z.type];};

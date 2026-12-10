@@ -13,9 +13,8 @@ function createPrismaClient(): PrismaClient | null {
 
 export const prisma = globalForPrisma.fnetPrisma ?? createPrismaClient();
 
-if (process.env.NODE_ENV !== "production" && prisma) {
-  globalForPrisma.fnetPrisma = prisma;
-}
+// Also in production: if the bundler evaluates this module more than once, every copy shares one client and one pool.
+if (prisma) globalForPrisma.fnetPrisma = prisma;
 
 export function getPrismaClient(): PrismaClient {
   if (!prisma) throw new Error("DATABASE_URL is not configured");

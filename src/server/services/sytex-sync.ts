@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
 import { readSheet } from "read-excel-file/node";
 import { getPrismaClient } from "@/server/prisma";
-import { parseSytexExportSheets, parseSytexFormRows, parseSytexTaskRows } from "@/server/sytex-supply-export";
+import { compactSytexAnswerSheet, parseSytexExportSheets, parseSytexFormRows, parseSytexTaskRows } from "@/server/sytex-supply-export";
 import { saveSytexSupplyExport } from "@/server/services/sytex-supply-imports";
+import { clearSyncedCache } from "@/server/services/synced-data";
 
 /**
  * Direct Sytex synchronization, without n8n or manual files.
@@ -213,7 +214,8 @@ export async function runSytexSync(userId: string, config: Config, fetcher: Fetc
   // A closed month that Sytex cannot serve right now is asked again later; the current month has to arrive.
   const incomplete: typeof active = [];
   const answers = (await inBatches(active, async (entry) => {
-    try { return await sheet(config, fetcher, "entryanswerdata", entry.project.id, entry.window, waits); }
+    // Shrunk as soon as it arrives: dozens of these wait in memory until the last project is downloaded.
+    try { return compactSytexAnswerSheet(await sheet(config, fetcher, "entryanswerdata", entry.project.id, entry.window, waits)); }
     catch (error) {
       const busy = error instanceof SytexError && (error.code === "SYTEX_UNREACHABLE" || /^SYTEX_RESPONSE_(429|5\d\d)$/.test(error.code));
       if (!busy || !entry.window.includes("plan_date__lte")) throw error;
@@ -253,6 +255,8 @@ export async function runSytexSync(userId: string, config: Config, fetcher: Fetc
   // Also when nothing else changed: an insumo the technicians deleted from a form must disappear here too.
   const notComplete = new Set([...skipped, ...incomplete.flatMap((entry) => parseSytexFormRows(entry.rows).map((form) => form.code))]);
   await dropRemovedItems(parsed.items, (parsed.formContexts ?? []).map((form) => form.code).filter((code) => !notComplete.has(code)));
+  // The task list and dashboard keep Sytex reads for a minute: the next request has to see these rows.
+  clearSyncedCache();
   return { projects: activeProjects, forms, items: parsed.items.length, changed: !saved.alreadyImported, since, ...skippedInfo };
 }
 

@@ -28,6 +28,16 @@ describe('coordinator operation safeguards',()=>{
  it('drops obsolete favorites without turning their selection into all projects',async()=>{query.mockImplementation(async(strings:TemplateStringsArray)=>strings.join('?').includes('ops_preferences')?[{favorites:[{name:'Viejo',projects:['NON']},{name:'Válido',projects:[non]}]}]:[]);expect((await catalog(actor)).favorites).toEqual([{name:'Válido',projects:[non]}]);});
  it('lets a coordinator without assigned projects work on every zone, without admin rights',async()=>{const shared=await operationsActor(user);expect(shared.allowed).toBeNull();expect((await catalog(shared)).admin).toBe(false);});
  it('keeps a coordinator with assigned projects limited to them',async()=>{query.mockImplementation(async(strings:TemplateStringsArray)=>strings.join('?').includes('ops_user_access')?[{projects:[non]}]:[]);expect((await operationsActor(user)).allowed).toEqual([non]);});
+ it('reads insumos without the n8n raw data nor the source answers of each item',async()=>{
+   const official=vi.fn(async()=>[source('FO-26-1')]),exported=vi.fn(async()=>[]);fake.db.insumos={findMany:official};fake.db.sytex_supply_import_items={findMany:exported};
+   const key=(await materials(actor))[0].key;
+   query.mockImplementation(async(strings:TemplateStringsArray)=>strings.join('?').includes('ops_review_files')?[{id:'f1',source_key:key,file_name:'a.pdf',mime_type:'application/pdf'},{id:'f2',source_key:'otro',file_name:'b.pdf',mime_type:'application/pdf'}]:[]);
+   const rows=await materials(actor);
+   expect(rows[0].files).toEqual([{id:'f1',fileName:'a.pdf',mimeType:'application/pdf'}]);
+   const [officialArgs]=official.mock.calls.at(-1) as unknown as [{select:Record<string,unknown>}],[exportedArgs]=exported.mock.calls.at(-1) as unknown as [{select:Record<string,unknown>}];
+   expect(officialArgs.select).not.toHaveProperty('raw_data');expect(officialArgs.select).toHaveProperty('descripcion',true);
+   expect(exportedArgs.select).not.toHaveProperty('sourceAnswers');expect(exportedArgs.select).toHaveProperty('description',true);
+ });
  it('exposes only material from assigned projects',async()=>{const rows=await materials(actor);expect(rows).toHaveLength(1);expect(rows[0].formulario).toBe('FO-26-1');});
  it('does not share supplies between projects that start with the same zone code',async()=>{expect(await materials({...actor,allowed:['NON - Generadores']})).toEqual([]);});
  it('rejects filters outside account permissions',async()=>{await expect(materials(actor,[bam])).rejects.toThrow('FORBIDDEN_PROJECT');});

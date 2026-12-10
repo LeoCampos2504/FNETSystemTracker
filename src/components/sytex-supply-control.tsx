@@ -35,14 +35,18 @@ export function SytexSupplyControl(){
  useRegisterSubZones(subZonePairs);
  const [sync,setSync]=useState<SyncStatus|null>(null),wasRunning=useRef(false);
  // Live data: ask Sytex again when the screen opens and every five minutes while it stays open.
- useEffect(()=>{let active=true,timer:ReturnType<typeof setTimeout>;
+ useEffect(()=>{let active=true,paused=false,timer:ReturnType<typeof setTimeout>;
   const call=(start:boolean)=>fetch('/api/sytex/sync',{method:start?'POST':'GET',cache:'no-store'}).then(r=>{if(r.status===401)notifySessionExpired();return r.ok?r.json() as Promise<SyncStatus>:null;}).catch(()=>null);
-  const tick=async(start:boolean)=>{const before=await call(false);if(!active||!before)return;
+  // A tab left open in the background does not keep Sytex busy: it asks again as soon as it is visible.
+  const tick=async(start:boolean)=>{if(!start&&document.visibilityState==='hidden'){paused=true;timer=setTimeout(()=>{paused=false;void tick(false);},60000);return;}
+   const before=await call(false);if(!active||!before)return;
    const due=before.configured&&!before.running&&(start||!before.finishedAt||Date.now()-Date.parse(before.finishedAt)>SYNC_EVERY_MS);
    const current=due?await call(true)??before:before;if(!active)return;
    if(wasRunning.current&&!current.running&&current.result?.changed)setRevision(v=>v+1);wasRunning.current=current.running;setSync(current);
    timer=setTimeout(()=>void tick(false),current.running?5000:60000);};
-  void tick(syncRequest>0);return()=>{active=false;clearTimeout(timer);};},[syncRequest]);
+  const onVisible=()=>{if(active&&paused&&document.visibilityState==='visible'){paused=false;clearTimeout(timer);void tick(false);}};
+  document.addEventListener('visibilitychange',onVisible);
+  void tick(syncRequest>0);return()=>{active=false;clearTimeout(timer);document.removeEventListener('visibilitychange',onVisible);};},[syncRequest]);
  useEffect(()=>{if(!zones.data)return;let active=true;const timer=setTimeout(()=>{setLoading(true);opCall<{items:Material[]}>(operationsUrl('materials',zones.projects)).then(d=>{if(active){setItems(d.items);setError('');setPage(1);}}).catch(e=>{if(active){setError(e.message);setItems([]);}}).finally(()=>{if(active)setLoading(false);});},0);return()=>{active=false;clearTimeout(timer);};},[filter,revision,zones.data]); // eslint-disable-line react-hooks/exhaustive-deps
  const transactionControl=useIntraTransactions('material',!!zones.data?.admin,items);
  // Movements whose Sytex link did not resolve are proposed by site, zone and material.

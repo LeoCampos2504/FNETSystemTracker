@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseSytexExportSheets, parseSytexFormRows, parseSytexMaintenanceRows, parseSytexSupplyRows, parseSytexTaskDates, parseSytexTaskRows } from "./sytex-supply-export";
+import { compactSytexAnswerSheet, parseSytexExportSheets, parseSytexFormRows, parseSytexMaintenanceRows, parseSytexSupplyRows, parseSytexTaskDates, parseSytexTaskRows } from "./sytex-supply-export";
 
 const headers = ["Formulario", "Grupo", "Índice", "Pregunta", "Respuesta", "Códigos de sitios afectados", "Última edición el", "Última edición por"];
 const date = new Date("2026-10-02T18:00:00Z");
@@ -232,5 +232,53 @@ describe("sub-zone and real dates of tasks", () => {
     expect(form("FO-26-611211")).toMatchObject({ subZone: "Jujuy", finishedOn: "2026-10-06", requestedOn: "2026-09-28" });
     expect(form("FO-26-611212")).toMatchObject({ subZone: "Metán" });
     expect(form("FO-26-611212")?.finishedOn).toBeUndefined();
+  });
+});
+
+describe("Sytex answer sheet compaction before the parse", () => {
+  // A downloaded answer sheet carries more columns than the parser reads, and most answers are checklist items.
+  const wide = ["Proyecto", "Formulario", "Plantilla", "Grupo", "Índice", "Pregunta", "Respuesta", "Códigos de sitios afectados", "Nombres de sitios afectados", "Estado", "Última edición el", "Última edición por", "Comentario"];
+  const at = (form: string, group: string, index: string, question: string, answer: unknown, edited: unknown = new Date("2026-10-02T18:00:00Z")) =>
+    ["NON - MPC", form, "Preventivo civil", group, index, question, answer, "ST00001", "Sitio", "Aprobado", edited, "Editor", "x".repeat(200)];
+  const sheet = [wide,
+    at("FO-26-000001", "General", "1.1", "Fecha del formulario", "2026-10-01"),
+    at("FO-26-000001", "Tablero", "2.1", "¿Estado del tablero?", "Bueno, sin novedades ".repeat(20)),
+    at("FO-26-000001", "[#1] Insumo", "9.2A.1", "Descripción del insumo:", "Diésel 500"),
+    at("FO-26-000001", "[#1] Insumo", "9.2A.2", "Cantidad utilizada:", "110"),
+    at("FO-26-000001", "[#1] Insumo", "9.2A.3", "Foto del insumo", "OK"),
+    at("FO-26-000001", "[#1] Insumo", "9.2A.2", "Cantidad utilizada:", "111"),
+    at("FO-26-000002", "Carga de combustible", "3.1", "Litros de combustible cargados", "40", "2026-10-05 10:00:00"),
+    at("FO-26-000002", "Service anual", "4.1", "¿Va a realizar service anual?", "Si"),
+    at("FO-26-000002", "Service anual", "4.2", "Fecha del último service anual", "2025-10-01"),
+    at("FO-26-000002", "[#1] Aire acondicionado", "5.1", "Fecha de reemplazo de los filtros", "2026-09-01"),
+    at("FO-26-000002", "Horómetro", "6.1", "Horómetro del GE", "1234"),
+    at("FO-26-000003", "Puesta a tierra", "7.1", "Medición", 4.2, null),
+    ["", null, "", null, null, null, null, null, null, null, null, null, "solo comentario"],
+    [null, null, null, null, null, null, null, null, null, null, null, null, null],
+    at("FO-26-000004", "Limpieza", "8.1", "¿Se limpió?", "Si", null).map((cell, column) => column === 1 ? null : cell),
+  ];
+  it("gives the parser exactly the same insumos, counts, lines, maintenance and site answers", () => {
+    const compact = compactSytexAnswerSheet(sheet);
+    expect(compact).toHaveLength(sheet.length);
+    expect(parseSytexExportSheets([compact])).toEqual(parseSytexExportSheets([sheet]));
+    const parsed = parseSytexExportSheets([compact]);
+    expect(parsed.errors.length).toBeGreaterThan(0);
+    expect(parsed.answerCount).toBe(13);
+    expect(parsed.maintenance?.map((fact) => fact.kind).sort()).toEqual(["FILTROS_AA", "SERVICE_GE"]);
+    expect(parsed.siteAnswers?.map((answer) => answer.topic).sort()).toEqual(["COMBUSTIBLE", "EJECUCION", "FILTROS_AA", "HOROMETRO", "SERVICE_GE", "SERVICE_GE"]);
+  });
+  it("keeps only the form and edit date of answers that feed nothing", () => {
+    const compact = compactSytexAnswerSheet(sheet);
+    expect(compact[0]).toHaveLength(10);
+    expect(compact[2]).toEqual(["FO-26-000001", null, null, null, null, null, null, null, sheet[2][10], null]);
+    expect(compact[4][4]).toBe("110");
+    expect(compact[14]).toEqual([]);
+    expect(JSON.stringify(compact).length).toBeLessThan(JSON.stringify(sheet).length / 2);
+  });
+  it("leaves form lists and sheets the parser would reject untouched", () => {
+    const forms = [["Código", "Nombre", "Plantilla", "Proyecto"], ["FO-26-000001", "Mantenimiento", "Preventivo", "NON - MPC"]];
+    expect(compactSytexAnswerSheet(forms)).toBe(forms);
+    const ambiguous = [["Formulario", "Grupo", "Índice", "Pregunta", "Respuesta", "Respuesta"], ["FO-26-000001", "G", "1", "P", "R", "R"]];
+    expect(compactSytexAnswerSheet(ambiguous)).toBe(ambiguous);
   });
 });
