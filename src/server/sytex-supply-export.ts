@@ -1,6 +1,6 @@
 import { readSheet } from "read-excel-file/node";
 import { exactFormReference } from "./form-references";
-import { isFormDateQuestion, isFormStartQuestion } from '@/lib/form-execution-date';
+import { isFormDateQuestion, isFormEndQuestion, isFormStartQuestion } from '@/lib/form-execution-date';
 
 type Issue = { line: number; code: string; form?: string };
 type SourceAnswer = { line: number; index: string; question: string; answer: string | null; editedAt: string | null; editor: string | null };
@@ -386,7 +386,8 @@ export function siteTopic(group: string, question: string): SytexSiteTopic | nul
   const g = normalize(group.replace(/^\[#\d+\]\s*/, "")), q = normalize(question).replace(/^[¿¡]+\s*/, "");
   // Insumos bought for the visit are read from the insumo list, not as reports about the site.
   if (/insumo|material/.test(g)) return null;
-  if (isFormDateQuestion(group, question) || isFormStartQuestion(question)) return "EJECUCION";
+  // Form dates: header date, start and end of the work (the end is the realization date of the form).
+  if (isFormDateQuestion(group, question) || isFormStartQuestion(question) || isFormEndQuestion(question)) return "EJECUCION";
   // Air conditioner filters: the change date and how the filter was left, inside each unit's evaporator.
   if (q.includes("fecha de reemplazo de los filtros") || q.startsWith("el filtro de aire fue") || (g.startsWith("aire acondicionado") && q.includes("filtro"))) return "FILTROS_AA";
   if (q.includes("gas refrigerante")) return null;

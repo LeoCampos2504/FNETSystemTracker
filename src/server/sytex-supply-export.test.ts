@@ -282,3 +282,22 @@ describe("Sytex answer sheet compaction before the parse", () => {
     expect(compactSytexAnswerSheet(ambiguous)).toBe(ambiguous);
   });
 });
+
+describe("end of tasks of a form (its realization date)", () => {
+  const header = ["Formulario", "Grupo", "Índice", "Pregunta", "Respuesta", "Códigos de sitios afectados", "Nombres de sitios afectados", "Estado", "Última edición el", "Última edición por", "Comentario"];
+  const sheet = [header,
+    ["FO-26-773997", "Datos generales", "1.24", "FECHA Y HORA DE INICIO DE TAREAS", "2026-12-03 09:10", "ST00122", "Sitio", "En revisión", "2026-12-07 10:00:00", "Técnico", "x".repeat(200)],
+    ["FO-26-773997", "Datos generales", "1.25", "FECHA Y HORA DE FIN DE TAREAS", "2026-12-03 16:34", null, null, "En revisión", "2026-12-07 10:00:00", "Técnico", "x".repeat(200)],
+    ["FO-26-773997", "Tablero", "2.1", "¿Estado del tablero?", "Bueno", "ST00122", "Sitio", "En revisión", "2026-12-07 10:00:00", "Técnico", "x".repeat(200)],
+  ];
+  it("survives the compaction and is stored with the form dates, even without a site", () => {
+    const compact = compactSytexAnswerSheet(sheet);
+    expect(compact[2].slice(0, 5)).toEqual(["FO-26-773997", "Datos generales", "1.25", "FECHA Y HORA DE FIN DE TAREAS", "2026-12-03 16:34"]);
+    expect(compact[3].slice(1, 5)).toEqual([null, null, null, null]);
+    const answers = parseSytexExportSheets([compact]).siteAnswers ?? [];
+    expect(answers.map((a) => [a.formCode, a.topic, a.question, a.answer])).toEqual([
+      ["FO-26-773997", "EJECUCION", "FECHA Y HORA DE INICIO DE TAREAS", "2026-12-03 09:10"],
+      ["FO-26-773997", "EJECUCION", "FECHA Y HORA DE FIN DE TAREAS", "2026-12-03 16:34"],
+    ]);
+  });
+});
