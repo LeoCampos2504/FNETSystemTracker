@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { readSheet } from "read-excel-file/node";
 import { getPrismaClient } from "@/server/prisma";
-import { parseSytexExportSheets, parseSytexFormRows, parseSytexTaskRows } from "@/server/sytex-supply-export";
+import { compactSytexAnswerSheet, parseSytexExportSheets, parseSytexFormRows, parseSytexTaskRows } from "@/server/sytex-supply-export";
 import { saveSytexSupplyExport } from "@/server/services/sytex-supply-imports";
 
 /**
@@ -213,7 +213,8 @@ export async function runSytexSync(userId: string, config: Config, fetcher: Fetc
   // A closed month that Sytex cannot serve right now is asked again later; the current month has to arrive.
   const incomplete: typeof active = [];
   const answers = (await inBatches(active, async (entry) => {
-    try { return await sheet(config, fetcher, "entryanswerdata", entry.project.id, entry.window, waits); }
+    // Shrunk as soon as it arrives: dozens of these wait in memory until the last project is downloaded.
+    try { return compactSytexAnswerSheet(await sheet(config, fetcher, "entryanswerdata", entry.project.id, entry.window, waits)); }
     catch (error) {
       const busy = error instanceof SytexError && (error.code === "SYTEX_UNREACHABLE" || /^SYTEX_RESPONSE_(429|5\d\d)$/.test(error.code));
       if (!busy || !entry.window.includes("plan_date__lte")) throw error;

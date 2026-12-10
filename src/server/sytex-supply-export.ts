@@ -273,6 +273,37 @@ export async function parseSytexFormExport(bytes: Uint8Array): Promise<SytexForm
 
 const ANSWER_COLUMNS = ["Formulario", "Grupo", "Índice", "Pregunta", "Respuesta", "Códigos de sitios afectados", "Nombres de sitios afectados", "Estado", "Última edición el", "Última edición por"];
 
+/** Whether an answer can feed an insumo, a yearly-maintenance fact or a site-control answer; any other answer only counts. */
+function answerMatters(group: string, question: string): boolean {
+  if (/(?:insumo|material)/.test(normalize(group))) return true;
+  if (siteTopic(group, question)) return true;
+  const q = normalize(question).replace(/^[¿¡]+\s*/, "");
+  return q.includes("service anual") || q.includes("fecha de reemplazo de los filtros");
+}
+const NO_ROW: readonly unknown[] = Object.freeze([]);
+/**
+ * Shrinks a downloaded answer sheet before it waits for the other projects: only the columns the parser reads are kept,
+ * and an answer that cannot become an insumo, a maintenance fact or a site answer keeps just its form and edit date
+ * (they still count as answers, forms and edit range). Every row keeps its place, so line numbers do not change.
+ * Any other sheet, or one with headers the parser would reject, is returned as it came.
+ */
+export function compactSytexAnswerSheet(rows: unknown[][]): unknown[][] {
+  if (!rows.length) return rows;
+  const headers = headerKeys(rows[0]);
+  if (!headers.includes("pregunta") || !headers.includes("respuesta")) return rows;
+  const required = ANSWER_COLUMNS.slice(0, 5).map(normalize);
+  if (required.some((key) => headers.filter((header) => header === key).length !== 1)) return rows;
+  const positions = ANSWER_COLUMNS.map((key) => headers.indexOf(normalize(key)));
+  const compact: unknown[][] = [[...ANSWER_COLUMNS]];
+  for (let line = 1; line < rows.length; line++) {
+    const row = positions.map((position) => position < 0 ? null : rows[line][position] ?? null);
+    if (!row.some((cell) => cell !== null && cell !== "")) { compact.push(NO_ROW as unknown[]); continue; }
+    if (answerMatters(text(row[1]) ?? "", text(row[3]) ?? "") || (text(row[0]) === null && text(row[8]) === null)) { compact.push(row); continue; }
+    compact.push([row[0], null, null, null, null, null, null, null, row[8], null]);
+  }
+  return compact;
+}
+
 /** Joins the exports of several projects: answer files feed the materials, form lists give each form its project. */
 export function parseSytexExportSheets(sheets: unknown[][][], onlyForm?: string, siteFallback?: ReadonlyMap<string, { siteCode: string; siteName: string }>): SytexSupplyExport {
   const answers: unknown[][] = [ANSWER_COLUMNS];
