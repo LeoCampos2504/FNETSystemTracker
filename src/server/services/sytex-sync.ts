@@ -3,6 +3,7 @@ import { readSheet } from "read-excel-file/node";
 import { getPrismaClient } from "@/server/prisma";
 import { compactSytexAnswerSheet, parseSytexExportSheets, parseSytexFormRows, parseSytexTaskRows } from "@/server/sytex-supply-export";
 import { saveSytexSupplyExport } from "@/server/services/sytex-supply-imports";
+import { clearSyncedCache } from "@/server/services/synced-data";
 
 /**
  * Direct Sytex synchronization, without n8n or manual files.
@@ -254,6 +255,8 @@ export async function runSytexSync(userId: string, config: Config, fetcher: Fetc
   // Also when nothing else changed: an insumo the technicians deleted from a form must disappear here too.
   const notComplete = new Set([...skipped, ...incomplete.flatMap((entry) => parseSytexFormRows(entry.rows).map((form) => form.code))]);
   await dropRemovedItems(parsed.items, (parsed.formContexts ?? []).map((form) => form.code).filter((code) => !notComplete.has(code)));
+  // The task list and dashboard keep Sytex reads for a minute: the next request has to see these rows.
+  clearSyncedCache();
   return { projects: activeProjects, forms, items: parsed.items.length, changed: !saved.alreadyImported, since, ...skippedInfo };
 }
 

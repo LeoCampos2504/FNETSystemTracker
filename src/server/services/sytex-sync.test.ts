@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ save: vi.fn(), executeRaw: vi.fn((..._parts: unknown[]) => "statement"), transaction: vi.fn(async (..._statements: unknown[]) => []) }));
+const mocks = vi.hoisted(() => ({ clearCache: vi.fn(), save: vi.fn(), executeRaw: vi.fn((..._parts: unknown[]) => "statement"), transaction: vi.fn(async (..._statements: unknown[]) => []) }));
 vi.mock("@/server/prisma", () => ({ getPrismaClient: () => ({ $executeRaw: mocks.executeRaw, $transaction: mocks.transaction }) }));
 vi.mock("@/server/services/sytex-supply-imports", () => ({ saveSytexSupplyExport: mocks.save }));
+vi.mock("@/server/services/synced-data", () => ({ clearSyncedCache: mocks.clearCache }));
 // Each fake response carries its rows as JSON instead of a real workbook.
 vi.mock("read-excel-file/node", () => ({ readSheet: async (bytes: Buffer) => JSON.parse(bytes.toString("utf8")) }));
 import { configuredProjectIds, historicalFormDateAnswers, monthlyWindows, runSytexSync, syncWindowStart, syncWindows, sytexConfig, sytexSettings } from "./sytex-sync";
@@ -85,6 +86,9 @@ describe("direct Sytex synchronization", () => {
     expect(parsed.formContexts[0]).toMatchObject({ code: "FO-26-000001", project: "NON - MPC Mantenimiento Preventivo Civil O&M", type: "PREVENTIVO" });
     expect([identity.length, name, user]).toEqual([64, "Sincronización directa Sytex", "user-id"]);
     expect(mocks.transaction).toHaveBeenCalledTimes(1);
+    // The kept task and dashboard reads are forgotten only once the rows are written.
+    expect(mocks.clearCache).toHaveBeenCalledTimes(1);
+    expect(mocks.clearCache.mock.invocationCallOrder[0]).toBeGreaterThan(mocks.transaction.mock.invocationCallOrder[0]);
   });
   it("keeps going when one form has contradictory answers and reports which one", async () => {
     const answers = [...nonAnswers, ["FO-26-000009", "[#1] Insumo", "1.17A.1", "Descripción", "Diésel", "ST00001"], ["FO-26-000009", "[#1] Insumo", "1.17A.1", "Descripción", "Nafta", "ST00001"], ["FO-26-000009", "[#1] Insumo", "1.17A.2", "Cantidad", 5, "ST00001"]];
