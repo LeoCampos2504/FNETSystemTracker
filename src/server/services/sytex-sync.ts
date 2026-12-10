@@ -246,7 +246,7 @@ export async function runSytexSync(userId: string, config: Config, fetcher: Fetc
   // Identity of the content, not of the files: an unchanged Sytex produces no new rows.
   const identity = createHash("sha256").update(JSON.stringify([
     parsed.items.map((item) => [item.formulario, item.grupo, item.indice, item.description, item.quantity, item.provider, item.image, item.imageDeclared, item.siteCode, item.status]).sort(),
-    (parsed.formContexts ?? []).map((form) => [form.code, form.type, form.project, form.siteCode, form.siteName, form.description, form.technicians, form.link ?? null, form.status ?? null, form.planDate ?? null, form.subZone ?? null, form.requestedOn ?? null, form.startedOn ?? null, form.finishedOn ?? null]).sort(),
+    (parsed.formContexts ?? []).map((form) => [form.code, form.type, form.project, form.siteCode, form.siteName, form.description, form.technicians, form.link ?? null, form.status ?? null, form.planDate ?? null, form.subZone ?? null, form.requestedOn ?? null, form.startedOn ?? null, form.finishedOn ?? null, form.reviewAt ?? null]).sort(),
     (parsed.maintenance ?? []).map((fact) => [fact.siteCode, fact.kind, fact.formCode, fact.lastDate]).sort(),
     (parsed.siteAnswers ?? []).map((a) => [a.formCode, a.group, a.index, a.question, a.answer, a.siteCode, a.topic]).sort(),
   ])).digest("hex");

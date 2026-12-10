@@ -1,12 +1,12 @@
 import { readSheet } from "read-excel-file/node";
 import { exactFormReference } from "./form-references";
-import { isFormDateQuestion, isFormEndQuestion, isFormStartQuestion } from '@/lib/form-execution-date';
+import { formAnswerDateTime, isFormDateQuestion, isFormEndQuestion, isFormStartQuestion } from '@/lib/form-execution-date';
 
 type Issue = { line: number; code: string; form?: string };
 type SourceAnswer = { line: number; index: string; question: string; answer: string | null; editedAt: string | null; editor: string | null };
 /** When a task was asked for and when it was really done (not the plan date), and the sub-zone of its operation (Metán, Orán…). */
 export type SytexTaskDates = { subZone?: string; requestedOn?: string; startedOn?: string; finishedOn?: string };
-export type SytexFormContext = { code: string; type: string; project: string; siteCode: string; siteName: string; description: string; technicians: string[]; link?: string; status?: string; planDate?: string; taskCode?: string } & SytexTaskDates;
+export type SytexFormContext = { code: string; type: string; project: string; siteCode: string; siteName: string; description: string; technicians: string[]; link?: string; status?: string; planDate?: string; taskCode?: string; reviewAt?: string } & SytexTaskDates;
 export type SytexExportItem = {
   formulario: string; grupo: string; indice: string;
   description: string | null; quantity: string | null; provider: string | null;
@@ -37,6 +37,7 @@ const HEADER_ALIASES: Record<string, string> = {
   status: "estado", "last edition on": "ultima edicion el", "last edition by": "ultima edicion por",
   code: "codigo", name: "nombre", template: "plantilla", project: "proyecto",
   "plan date": "fecha de plan", "planned date": "fecha de plan", "fecha plan": "fecha de plan", "task description": "descripcion de la tarea", "task type": "tipo de tarea", "task template": "plantilla de la tarea", "assigned staff": "personal asignado", "start plan date": "fecha de inicio plan", "assigned to": "asignado a", "sub project": "subproyecto", "start date": "fecha de inicio", "finish date": "fecha de fin", "request date": "fecha de solicitud", task: "tarea", "collaborator user": "usuario colaborador", link: "enlace",
+  "to review on": "en revision el", "submitted on": "enviado el", "approved with snags on": "aprobado con pendientes el", "approved on": "aprobado el",
 };
 function normalize(value: string) { return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase().replace(/\s+/g, " "); }
 function text(value: unknown): string | null {
@@ -210,7 +211,8 @@ export function parseSytexFormRows(rows: unknown[][], historical?: { project?: s
       ...(headers.includes("enlace") && imageUrl(get(row, "Enlace")) ? { link: get(row, "Enlace") } : {}),
       ...(get(row, "Estado") ? { status: get(row, "Estado") } : {}),
       ...(/^TA-\d{2}-\d{5,6}$/.test(get(row, "Tarea").toUpperCase()) ? { taskCode: get(row, "Tarea").toUpperCase() } : {}),
-      ...(day(get(row, "Fecha de plan")) ? { planDate: day(get(row, "Fecha de plan")) as string } : {}) };
+      ...(day(get(row, "Fecha de plan")) ? { planDate: day(get(row, "Fecha de plan")) as string } : {}),
+      ...(formReviewAt(headers, (key) => get(row, key)) ? { reviewAt: formReviewAt(headers, (key) => get(row, key)) as string } : {}) };
     const previous = forms.get(code);
     if (previous && JSON.stringify(previous) !== JSON.stringify(value)) {
       if (!historical) throw new Error("SYTEX_EXPORT_FORM_CONFLICT");
@@ -222,6 +224,19 @@ export function parseSytexFormRows(rows: unknown[][], historical?: { project?: s
     forms.set(code, value);
   }
   return [...forms.values()];
+}
+
+/**
+ * When the technician closed the form in Sytex: the form list's "En revisión el" (Argentina time), or "Enviado el",
+ * "Aprobado con pendientes el" or "Aprobado el" when the form skipped that step. An ISO instant, or null.
+ */
+export function formReviewAt(headers: string[], get: (key: string) => string): string | null {
+  for (const key of ["En revisión el", "Enviado el", "Aprobado con pendientes el", "Aprobado el"]) {
+    if (!headers.includes(normalize(key))) continue;
+    const value = formAnswerDateTime(get(key));
+    if (value && value.includes("T")) return value;
+  }
+  return null;
 }
 
 /** Corrective tasks (TA-…) of the task export. Preventive work is already covered by its forms, so only corrective tasks are kept. */

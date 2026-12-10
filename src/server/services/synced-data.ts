@@ -179,10 +179,10 @@ export function loadTaskSources(fresh = false) {
     // Every FO form of the direct synchronization, preventive or corrective, for the "Tareas" screen.
     const forms = [...latest.values()].filter((row) => !skip.has(row.code) && /^FO-\d{2}-\d{5,6}$/.test(row.code)).map((row) => ({
       code: row.code, type: row.type, project: row.project, siteCode: row.siteCode, description: row.description, technicians: row.technicians,
-      status: state.get(row.code)?.status ?? "", planDate: state.get(row.code)?.planDate ?? null, link: link.get(row.code) ?? null, subZone: taskDates.get(row.code)?.subZone ?? null,
+      status: state.get(row.code)?.status ?? "", planDate: state.get(row.code)?.planDate ?? null, reviewAt: state.get(row.code)?.reviewAt ?? null, link: link.get(row.code) ?? null, subZone: taskDates.get(row.code)?.subZone ?? null,
     }));
     // The status each form had at the newest direct synchronization: it can be newer than the n8n row of the same form.
-    const formStates = new Map([...state].map(([code, row]) => [code, { status: row.status, syncedAt: row.import?.importedAt ?? null }]));
+    const formStates = new Map([...state].map(([code, row]) => [code, { status: row.status, syncedAt: row.import?.importedAt ?? null, reviewAt: row.reviewAt ?? null }]));
     return { correctivos, preventivos, formTasks, forms, taskDates, endDates, formStates };
   }, fresh);
 }

@@ -158,6 +158,8 @@ model sytex_form_states {
   code     String
   status   String
   planDate DateTime? @map("plan_date") @db.Date
+  /// When the form went to review in Sytex ("En revisión el" of the form list): its closing date.
+  reviewAt DateTime? @map("review_at") @db.Timestamptz(3)
   import   sytex_supply_imports @relation(fields: [importId], references: [id], onDelete: Cascade, map: "fk_sytex_form_states_import")
   @@unique([importId, code], map: "uq_sytex_form_state")
   @@index([code], map: "idx_sytex_form_state_code")

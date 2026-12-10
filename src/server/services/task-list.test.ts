@@ -93,6 +93,20 @@ describe("Tareas endpoint service", () => {
     // Not hidden in a shorter period of its plan month either.
     expect((await listTasks(query("week=2026-12-09&progress=REALIZADO&place=BAS"))).items.map((t) => t.code)).toEqual(["FO-26-99999"]);
   });
+  it("dates a form without end answer by its \"En revisión el\" in Sytex, so it can be filtered by day", async () => {
+    // FO-26-794088 (ST00206, NON correctivo): En revisión el 2026-12-09 16:34:55 (Argentina).
+    m.contexts.mockResolvedValue([{ code: "FO-26-794088", type: "CORRECTIVO", project: "NON - MCCIntegral Mantenimiento Correctivo Civil O&M", siteCode: "ST00206", siteName: "", description: "Mantenimiento Correctivo Civil O&M", technicians: [], import: { importedAt: synced } }]);
+    m.states.mockResolvedValue([{ code: "FO-26-794088", status: "En revisión", planDate: new Date("2026-12-15T00:00:00Z"), reviewAt: new Date("2026-12-09T19:34:55.196Z"), import: { importedAt: synced } }]);
+    m.answers.mockResolvedValue([]);
+    const result = await listTasks(query("day=2026-12-09&place=NON&type=CORRECTIVE"));
+    expect(result.items.map((t) => [t.code, t.progress, t.day, t.dateSource, t.date])).toEqual([["FO-26-794088", "REALIZADO", "2026-12-09", "EN_REVISION", "2026-12-09T19:34:55.196Z"]]);
+    expect((await listTasks(query("day=2026-12-10&place=NON&type=CORRECTIVE"))).items).toEqual([]);
+    // An n8n row without its own review time takes the one of the direct synchronization.
+    m.correctivos.mockResolvedValue([row({ id: BigInt(5), codigo: "FO-26-793261", estado: "En revisión", proyecto: "NON - MCCIntegral", en_revision_el: null, aprobado_el: null, aprobado_con_pendientes_el: null })]);
+    m.states.mockResolvedValue([{ code: "FO-26-793261", status: "En revisión", planDate: null, reviewAt: new Date("2026-12-09T15:03:07.739Z"), import: { importedAt: synced } }]);
+    clearSyncedCache();
+    expect((await listTasks(query("type=CORRECTIVE"))).items.map((t) => [t.code, t.day, t.dateSource])).toContainEqual(["FO-26-793261", "2026-12-09", "EN_REVISION"]);
+  });
   it("takes the newer status when the n8n row is older than the direct synchronization", async () => {
     // FO-26-793247 (correctivo, JU00084, NON): n8n kept "En proceso", Sytex has it En revisión since the technician closed it.
     m.correctivos.mockResolvedValue([row({ id: BigInt(4), codigo: "FO-26-793247", estado: "En proceso", proyecto: "NON - MCC Correctivo", codigos_sitios_afectados: "JU00084",

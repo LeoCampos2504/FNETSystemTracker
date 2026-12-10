@@ -11,7 +11,7 @@ type SourceRow = Sources["preventivos"][number] & { aprobado_con_pendientes_el?:
 const NO_PROJECT = "Sin proyecto informado";
 const iso = (value: Date | null | undefined) => value && !Number.isNaN(value.getTime()) ? value.toISOString() : null;
 
-type SyncedState = { status: string; syncedAt: Date | null };
+type SyncedState = { status: string; syncedAt: Date | null; reviewAt?: Date | null };
 
 /**
  * The n8n row keeps the status it had when n8n last wrote it; the direct synchronization reads Sytex again every run.
@@ -27,7 +27,7 @@ export function newerStatus(row: Pick<SourceRow, "estado" | "sincronizado_el">, 
 /** An FO form of the n8n tables (preventivos, or correctivos when they hold forms) as the "Tareas" screen shows it. */
 export function taskListItemFromRow(row: SourceRow, type: "CORRECTIVE" | "PREVENTIVE", extra: { subZone?: string | null; endAnswer?: string | null; synced?: SyncedState } = {}): TaskListItem {
   const sourceStatus = newerStatus(row, extra.synced), status = taskStatus(sourceStatus), project = row.proyecto?.trim() || NO_PROJECT, zone = projectZone(project);
-  const when = realizationDate({ status, endAnswer: extra.endAnswer, enRevision: row.en_revision_el, enviado: row.enviado_el, aprobado: row.aprobado_el, aprobadoConPendientes: row.aprobado_con_pendientes_el ?? null });
+  const when = realizationDate({ status, endAnswer: extra.endAnswer, enRevision: row.en_revision_el ?? extra.synced?.reviewAt, enviado: row.enviado_el, aprobado: row.aprobado_el, aprobadoConPendientes: row.aprobado_con_pendientes_el ?? null });
   return {
     id: "fo-" + row.codigo, code: row.codigo, type,
     description: row.nombre ?? row.descripcion ?? row.tarea ?? "Sin descripción informada", progress: taskProgress(status), status, sourceStatus,
@@ -39,10 +39,10 @@ export function taskListItemFromRow(row: SourceRow, type: "CORRECTIVE" | "PREVEN
   };
 }
 
-/** An FO form of the direct Sytex synchronization (preventive or corrective): it has no workflow timestamps. */
+/** An FO form of the direct Sytex synchronization (preventive or corrective): closed on its "En revisión el" when it has no end answer. */
 export function taskListItemFromForm(form: Sources["forms"][number], endAnswer?: string | null): TaskListItem {
   const status = taskStatus(form.status), zone = projectZone(form.project || NO_PROJECT);
-  const when = realizationDate({ status, endAnswer });
+  const when = realizationDate({ status, endAnswer, enRevision: form.reviewAt });
   const technicians = Array.isArray(form.technicians) ? form.technicians.filter((name): name is string => typeof name === "string" && name.trim() !== "") : [];
   return {
     id: "fo-" + form.code, code: form.code, type: form.type === "CORRECTIVO" ? "CORRECTIVE" : "PREVENTIVE", description: form.description || "Sin descripción informada",

@@ -187,6 +187,23 @@ describe('form list status and plan date',()=>{
     expect(forms[1].status).toBeUndefined();
     expect(forms[1].planDate).toBeUndefined();
   });
+  it("reads when the form went to review (its closing date), in Argentina time", () => {
+    // Real columns and values of the /api/formdata/ export (FO-26-794088 and FO-26-793261, NON correctivos).
+    const header = ["Código", "Nombre", "Descripción", "Plantilla", "Proyecto", "Códigos de sitios afectados", "Tarea", "Estado", "Fecha de plan", "Creado el", "Abierto el", "En proceso el", "En revisión el", "Enviado el", "Rechazado el", "Aprobado con pendientes el", "Aprobado el", "Enlace"];
+    const forms = parseSytexFormRows([header,
+      ["FO-26-794088", "Mantenimiento Correctivo Civil O&M", null, "Mantenimiento Correctivo Civil O&M", "NON - MCCIntegral Mantenimiento Correctivo Civil O&M", "ST00206", "TA-26-533304", "En revisión", "2026-12-15 00:00:00", "2026-12-09 14:11:29.572000", "2026-12-09 14:11:29.673000", "2026-12-09 14:32:20.389000", "2026-12-09 16:34:55.196000", null, null, null, null, "https://claro.sytex.io/d/f/dc8314d1-a3bb-4e31-93c0-687396ba9021"],
+      // A cell read as a date by the spreadsheet reader, and a form approved without the review step.
+      ["FO-26-793261", "Mantenimiento Correctivo Civil O&M", null, "Mantenimiento Correctivo Civil O&M", "NON - MCCIntegral Mantenimiento Correctivo Civil O&M", "JU00061", "TA-26-532110", "En revisión", "2026-12-15 00:00:00", null, null, null, new Date("2026-12-09T12:03:07.739Z"), null, null, null, null, null],
+      ["FO-26-793262", "Preventivo", null, "Mantenimiento Preventivo", "NON - MPC", "JU00061", "", "Aprobado", "2026-12-15", null, null, null, null, null, null, null, "2026-12-10 08:00:00", null],
+      ["FO-26-793263", "Preventivo", null, "Mantenimiento Preventivo", "NON - MPC", "JU00061", "", "En proceso", "2026-12-15", null, null, "2026-12-10 08:00:00", null, null, null, null, null, null],
+    ]);
+    expect(forms.map((form) => [form.code, form.reviewAt])).toEqual([
+      ["FO-26-794088", "2026-12-09T19:34:55.000Z"],
+      ["FO-26-793261", "2026-12-09T15:03:07.000Z"],
+      ["FO-26-793262", "2026-12-10T11:00:00.000Z"],
+      ["FO-26-793263", undefined],
+    ]);
+  });
 });
 
 const answersHeadersForTasks = ["Formulario", "Grupo", "Índice", "Pregunta", "Respuesta", "Códigos de sitios afectados", "Última edición el", "Última edición por"];
@@ -299,5 +316,10 @@ describe("end of tasks of a form (its realization date)", () => {
       ["FO-26-773997", "EJECUCION", "FECHA Y HORA DE INICIO DE TAREAS", "2026-12-03 09:10"],
       ["FO-26-773997", "EJECUCION", "FECHA Y HORA DE FIN DE TAREAS", "2026-12-03 16:34"],
     ]);
+  });
+  it("keeps the end question of the correctivo template (1.23)", () => {
+    const compact = compactSytexAnswerSheet([header,
+      ["FO-26-794088", "Tarea a realizar", "1.23", "El Mantenimiento Correctivo Finaliza el:", "2026-12-09 16:34", "ST00206", "Salta Edificio ECP", "En revisión", "2026-12-09 16:34:50.928000", "Técnico", null]]);
+    expect((parseSytexExportSheets([compact]).siteAnswers ?? []).map((a) => [a.formCode, a.topic, a.answer])).toEqual([["FO-26-794088", "EJECUCION", "2026-12-09 16:34"]]);
   });
 });

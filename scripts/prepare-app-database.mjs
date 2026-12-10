@@ -7,6 +7,7 @@ import { importInitialSupplySources } from "./import-initial-supply-sources.mjs"
 const guardSubzoneMigration = "20261204_add_guard_subzones";
 const fuelSubzoneMigration = "20261210_add_fuel_subzones";
 const fuelMendelMigration = "20261211_add_fuel_mendel_payment";
+const formReviewMigration = "20261213_add_form_review_dates";
 const ownedMigrations = [
   "20260916_add_fnet_task_assignments",
   "20260924_add_app_users",
@@ -35,6 +36,7 @@ const ownedMigrations = [
   fuelMendelMigration,
   "20261212_add_guard_calendar",
   "20261212_add_visit_planning",
+  formReviewMigration,
 ];
 const ownedTables = new Set([
   "fnet_audit_people", "fnet_audit_records", "fnet_audit_files",
@@ -76,6 +78,13 @@ export function readAppMigrations() {
         throw new Error("UNEXPECTED_APP_MIGRATION_STATEMENT");
       }
       return { name, sql: source, tables: [{ name: "fnet_fuel_reports", columns: ["payment", "payment_note"] }], checksum };
+    }
+    if (name === formReviewMigration) {
+      // Allow only the closing date ("En revisión el") of each Sytex form state.
+      if (!/^ALTER TABLE "sytex_form_states"\s+ADD COLUMN IF NOT EXISTS "review_at" TIMESTAMPTZ\(3\);$/.test(source.trim())) {
+        throw new Error("UNEXPECTED_APP_MIGRATION_STATEMENT");
+      }
+      return { name, sql: source, tables: [{ name: "sytex_form_states", columns: ["review_at"] }], checksum };
     }
     if (/^\s*(?:ALTER|DROP|TRUNCATE|DELETE|UPDATE|INSERT)\b/im.test(source)) throw new Error("UNEXPECTED_APP_MIGRATION_STATEMENT");
     const tables = [...source.matchAll(/CREATE TABLE(?: IF NOT EXISTS)? "([^"]+)" \(\n([\s\S]*?)\n\);/g)].map((match) => ({
