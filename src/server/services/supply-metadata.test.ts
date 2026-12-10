@@ -20,7 +20,7 @@ vi.mock("@/server/services/task-assignments", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/server/services/task-assignments")>(),
   listActiveTaskAssignments: mocks.assignments,
 }));
-import { getSyncedData } from "./synced-data";
+import { clearSyncedCache, getSyncedData } from "./synced-data";
 
 const supply = {
   id: BigInt(1), formulario: "FO-26-610350", grupo: "Insumos", indice: "1", cantidad: null,
@@ -28,6 +28,8 @@ const supply = {
   estado: null, imagen: null, ultima_edicion_el: null, sincronizado_el: new Date("2026-10-04T12:00:00Z"),
 };
 beforeEach(() => {
+  // Each case reads different rows: forget the one-minute copy of the previous one.
+  clearSyncedCache();
   vi.resetAllMocks();
   mocks.preventives.mockResolvedValue([]);
   mocks.assignments.mockResolvedValue(new Map());
