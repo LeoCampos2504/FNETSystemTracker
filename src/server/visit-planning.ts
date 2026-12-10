@@ -221,7 +221,7 @@ async function lockedVisit(db: PlanDb, id: string, version: number) {
 /** Status, result and crew of a visit. "No realizado" needs a reason and goes through markNotDone. */
 export async function updatePlannedVisit(db: PlanDb, user: User, input: Extract<PlanningInput, { action: 'update' }>) {
   await assertPlanner(db, user);
-  if (input.status === 'CANCELADO') fail('REASON_REQUIRED', 422);
+  if (input.status === 'CANCELADO') fail('NOT_DONE_REASON_REQUIRED', 422);
   const row = await lockedVisit(db, input.id, input.version);
   if (row.status === 'CANCELADO') {
     // Undoing a "No realizado" by mistake is fine while the site still waits in the tray.

@@ -1,6 +1,6 @@
 import { PGlite } from '@electric-sql/pglite';
 import { readFileSync } from 'node:fs';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { User } from '@/contracts';
 import { planningInputSchema, type PlanningInput } from '@/lib/visit-planning';
 import { applyPlanning, lookupSite, planningReport, planningZones, plannedVisits, rescheduleTray, type PlanDb } from './visit-planning';
@@ -12,6 +12,8 @@ const tech = { ...admin, id: '00000000-0000-4000-8000-000000000004', role: 'TECH
 const ctic = { ...admin, id: '00000000-0000-4000-8000-000000000005', role: 'COORDINATOR', name: 'CTIC' } as User;
 const migration = (name: string) => readFileSync(new URL(`../../prisma/migrations/${name}/migration.sql`, import.meta.url), 'utf8');
 
+// PGlite boots a WebAssembly Postgres per test: slow when the whole suite runs in parallel.
+vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 let pg: PGlite, db: PlanDb;
 const run = (user: User, input: object) => pg.transaction(t => applyPlanning({ query: async <R,>(sql: string, params: unknown[] = []) => (await t.query<R>(sql, params)).rows }, user, planningInputSchema.parse(input) as PlanningInput));
 const plan = (user: User, input: object) => run(user, { action: 'plan', requestKey: crypto.randomUUID(), day: '2026-12-10', zone: 'NON', subZone: '', siteCode: 'ST00213', taskType: 'PREVENTIVO', technicians: ['Ana', 'Beto'], ...input }) as Promise<{ id: string }>;
@@ -72,7 +74,7 @@ it('every coordinator edits every zone, but technicians and CTIC accounts cannot
 
 it('a site not visited goes to the tray with its reason and is reprogrammed to another day keeping the history', async () => {
   const { id } = await plan(coordNorth, { taskCode: 'FO-26-100001', subZone: 'Metán' });
-  await expect(run(coordNorth, { action: 'update', id, version: 0, status: 'CANCELADO' })).rejects.toMatchObject({ code: 'REASON_REQUIRED' });
+  await expect(run(coordNorth, { action: 'update', id, version: 0, status: 'CANCELADO' })).rejects.toMatchObject({ code: 'NOT_DONE_REASON_REQUIRED' });
   await run(coordNorth, { action: 'notDone', id, version: 0, reason: 'Salió correctivo FO-26-200000' });
   const tray = await rescheduleTray(db, coordSouth, 'NON');
   expect(tray.pending).toHaveLength(1);
