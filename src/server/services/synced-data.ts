@@ -7,6 +7,7 @@ import { normalizeQuoteStatus } from "@/lib/quote-status";
 import { splitTechnicianAssignments } from "@/lib/technician-scoring";
 import { assignmentMapKey, listActiveTaskAssignments } from "@/server/services/task-assignments";
 import { cached, clearCache, SYNCED_CACHE_TTL_MS } from "@/server/memory-cache";
+import { formAnswerDateTime, isFormEndQuestion } from "@/lib/form-execution-date";
 import type { WorkspaceData } from "@/lib/workspace-data";
 
 type DateLike = Date | null;
@@ -131,17 +132,41 @@ async function readTaskDates() {
   catch { return []; }
 }
 
+/**
+ * "FECHA Y HORA DE FIN DE TAREAS" of each form (stored with the other form dates, topic EJECUCION, by the Sytex
+ * synchronization). Only those answers are read. The newest download wins; inside it, the latest time.
+ */
+async function readFormEndDates(): Promise<Map<string, string>> {
+  let rows: { formCode: string; question: string; answer: string; import: { importedAt: Date } }[];
+  try {
+    rows = await getPrismaClient().sytex_site_answers.findMany({
+      where: { topic: "EJECUCION", question: { contains: "fin", mode: "insensitive" } },
+      select: { formCode: true, question: true, answer: true, import: { select: { importedAt: true } } },
+    });
+  } catch { return new Map(); }
+  const best = new Map<string, { at: number; value: string }>();
+  for (const row of rows) {
+    if (!isFormEndQuestion(row.question)) continue;
+    const value = formAnswerDateTime(row.answer);
+    if (!value) continue;
+    const at = row.import.importedAt.getTime(), previous = best.get(row.formCode);
+    if (!previous || at > previous.at || (at === previous.at && value > previous.value)) best.set(row.formCode, { at, value });
+  }
+  return new Map([...best].map(([code, { value }]) => [code, value]));
+}
+
 /** The Sytex tasks as stored (n8n tables plus the forms of the direct synchronization), read at most once a minute. */
 export function loadTaskSources(fresh = false) {
   return cached(CACHE + "task-sources", SYNCED_CACHE_TTL_MS, async () => {
     const prisma = getPrismaClient();
-    const [correctivos, preventivos, contexts, states, links, dates] = await Promise.all([
+    const [correctivos, preventivos, contexts, states, links, dates, endDates] = await Promise.all([
       prisma.correctivos.findMany({ select: { ...taskColumns, aprobado_con_pendientes_el: true }, orderBy: { actualizado_bd: "desc" } }),
       prisma.preventivos.findMany({ select: taskColumns, orderBy: { actualizado_bd: "desc" } }),
       prisma.sytex_supply_form_contexts.findMany({ include: { import: { select: { importedAt: true } } }, orderBy: [{ import: { importedAt: "asc" } }, { id: "asc" }] }),
       prisma.sytex_form_states.findMany({ orderBy: [{ import: { importedAt: "asc" } }, { id: "asc" }] }),
       prisma.sytex_form_links.findMany({ select: { code: true, link: true } }),
       readTaskDates(),
+      readFormEndDates(),
     ]);
     // Later imports win: each map keeps the last row of a code.
     const taskDates = new Map(dates.map((row) => [row.code, row]));
@@ -151,7 +176,12 @@ export function loadTaskSources(fresh = false) {
       const task = formTask({ code: row.code, type: row.type, project: row.project, siteCode: row.siteCode, description: row.description, technicians: row.technicians, status: state.get(row.code)?.status ?? "", planDate: state.get(row.code)?.planDate ?? null, link: link.get(row.code) ?? null, syncedAt: row.import.importedAt, subZone: taskDates.get(row.code)?.subZone, requestedOn: taskDates.get(row.code)?.requestedOn, finishedOn: taskDates.get(row.code)?.finishedOn });
       return task ? [task] : [];
     });
-    return { correctivos, preventivos, formTasks, taskDates };
+    // Every FO form of the direct synchronization, preventive or corrective, for the "Tareas" screen.
+    const forms = [...latest.values()].filter((row) => !skip.has(row.code) && /^FO-\d{2}-\d{5,6}$/.test(row.code)).map((row) => ({
+      code: row.code, type: row.type, project: row.project, siteCode: row.siteCode, description: row.description, technicians: row.technicians,
+      status: state.get(row.code)?.status ?? "", planDate: state.get(row.code)?.planDate ?? null, link: link.get(row.code) ?? null, subZone: taskDates.get(row.code)?.subZone ?? null,
+    }));
+    return { correctivos, preventivos, formTasks, forms, taskDates, endDates };
   }, fresh);
 }
 

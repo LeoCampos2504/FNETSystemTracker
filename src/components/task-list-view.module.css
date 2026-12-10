@@ -55,3 +55,8 @@
 }
 :global(html[data-theme="dark"]) .corrective{background:#432629;color:#ff9a98}
 :global(html[data-theme="dark"]) .preventive{background:#21314f;color:#a9c0ff}
+.secondary{padding-top:8px;padding-bottom:10px}
+.secondary button{min-height:26px;font-size:12px;font-weight:500}
+.chipsLabel{align-self:center;color:var(--muted);font-size:12px;font-weight:600}
+.sytexStatus{color:var(--muted);font-size:11.5px;font-weight:600}
+.hint{margin:0;padding:8px 18px 0;color:var(--muted);font-size:12px}
