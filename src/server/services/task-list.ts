@@ -11,13 +11,26 @@ type SourceRow = Sources["preventivos"][number] & { aprobado_con_pendientes_el?:
 const NO_PROJECT = "Sin proyecto informado";
 const iso = (value: Date | null | undefined) => value && !Number.isNaN(value.getTime()) ? value.toISOString() : null;
 
+type SyncedState = { status: string; syncedAt: Date | null };
+
+/**
+ * The n8n row keeps the status it had when n8n last wrote it; the direct synchronization reads Sytex again every run.
+ * The newer of the two wins (the direct one when the n8n row has no sync time).
+ */
+export function newerStatus(row: Pick<SourceRow, "estado" | "sincronizado_el">, synced?: SyncedState): string | null {
+  if (!synced?.status) return row.estado;
+  const n8n = row.sincronizado_el?.getTime(), direct = synced.syncedAt?.getTime();
+  if (n8n == null || Number.isNaN(n8n) || (direct != null && direct >= n8n)) return synced.status;
+  return row.estado;
+}
+
 /** An FO form of the n8n tables (preventivos, or correctivos when they hold forms) as the "Tareas" screen shows it. */
-export function taskListItemFromRow(row: SourceRow, type: "CORRECTIVE" | "PREVENTIVE", extra: { subZone?: string | null; endAnswer?: string | null } = {}): TaskListItem {
-  const status = taskStatus(row.estado), project = row.proyecto?.trim() || NO_PROJECT, zone = projectZone(project);
+export function taskListItemFromRow(row: SourceRow, type: "CORRECTIVE" | "PREVENTIVE", extra: { subZone?: string | null; endAnswer?: string | null; synced?: SyncedState } = {}): TaskListItem {
+  const sourceStatus = newerStatus(row, extra.synced), status = taskStatus(sourceStatus), project = row.proyecto?.trim() || NO_PROJECT, zone = projectZone(project);
   const when = realizationDate({ status, endAnswer: extra.endAnswer, enRevision: row.en_revision_el, enviado: row.enviado_el, aprobado: row.aprobado_el, aprobadoConPendientes: row.aprobado_con_pendientes_el ?? null });
   return {
     id: "fo-" + row.codigo, code: row.codigo, type,
-    description: row.nombre ?? row.descripcion ?? row.tarea ?? "Sin descripción informada", progress: taskProgress(status), status, sourceStatus: row.estado,
+    description: row.nombre ?? row.descripcion ?? row.tarea ?? "Sin descripción informada", progress: taskProgress(status), status, sourceStatus,
     project, zone: zone.zone, kind: zone.type, subZone: extra.subZone?.trim() || null, siteCode: row.codigos_sitios_afectados?.trim() || "Sin sitio informado",
     technicians: splitTechnicianAssignments([row.asignado_a, row.usuario_colaborador]),
     date: when.date, day: when.day, dateSource: when.source, planMonth: planMonth(row.fecha_plan),
@@ -40,8 +53,8 @@ export function taskListItemFromForm(form: Sources["forms"][number], endAnswer?:
 }
 
 /** Only FO forms (preventive and corrective); the correctivo tasks themselves (TA-…) are left out. */
-export function buildTaskListItems({ correctivos, preventivos, forms, taskDates, endDates }: Sources): TaskListItem[] {
-  const extra = (code: string) => ({ subZone: taskDates.get(code)?.subZone, endAnswer: endDates.get(code) });
+export function buildTaskListItems({ correctivos, preventivos, forms, taskDates, endDates, formStates }: Sources): TaskListItem[] {
+  const extra = (code: string) => ({ subZone: taskDates.get(code)?.subZone, endAnswer: endDates.get(code), synced: formStates?.get(code) });
   return [
     ...correctivos.filter((row) => isFormCode(row.codigo)).map((row) => taskListItemFromRow(row, "CORRECTIVE", extra(row.codigo))),
     ...preventivos.filter((row) => isFormCode(row.codigo)).map((row) => taskListItemFromRow(row, "PREVENTIVE", extra(row.codigo))),

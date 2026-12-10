@@ -163,7 +163,7 @@ export function loadTaskSources(fresh = false) {
       prisma.correctivos.findMany({ select: { ...taskColumns, aprobado_con_pendientes_el: true }, orderBy: { actualizado_bd: "desc" } }),
       prisma.preventivos.findMany({ select: taskColumns, orderBy: { actualizado_bd: "desc" } }),
       prisma.sytex_supply_form_contexts.findMany({ include: { import: { select: { importedAt: true } } }, orderBy: [{ import: { importedAt: "asc" } }, { id: "asc" }] }),
-      prisma.sytex_form_states.findMany({ orderBy: [{ import: { importedAt: "asc" } }, { id: "asc" }] }),
+      prisma.sytex_form_states.findMany({ include: { import: { select: { importedAt: true } } }, orderBy: [{ import: { importedAt: "asc" } }, { id: "asc" }] }),
       prisma.sytex_form_links.findMany({ select: { code: true, link: true } }),
       readTaskDates(),
       readFormEndDates(),
@@ -181,7 +181,9 @@ export function loadTaskSources(fresh = false) {
       code: row.code, type: row.type, project: row.project, siteCode: row.siteCode, description: row.description, technicians: row.technicians,
       status: state.get(row.code)?.status ?? "", planDate: state.get(row.code)?.planDate ?? null, link: link.get(row.code) ?? null, subZone: taskDates.get(row.code)?.subZone ?? null,
     }));
-    return { correctivos, preventivos, formTasks, forms, taskDates, endDates };
+    // The status each form had at the newest direct synchronization: it can be newer than the n8n row of the same form.
+    const formStates = new Map([...state].map(([code, row]) => [code, { status: row.status, syncedAt: row.import?.importedAt ?? null }]));
+    return { correctivos, preventivos, formTasks, forms, taskDates, endDates, formStates };
   }, fresh);
 }
 

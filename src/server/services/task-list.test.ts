@@ -80,8 +80,36 @@ describe("Tareas endpoint service", () => {
     const result = await listTasks(query("progress=REALIZADO&type=PREVENTIVE"));
     expect(result.items.map((t) => [t.code, t.day, t.dateSource])).toEqual([["FO-26-100001", "2026-12-08", "EN_REVISION"], ["FO-26-99999", null, "SIN_FECHA"]]);
   });
+  it("counts an En revisión form as Realizado in its month even without any end date", async () => {
+    m.answers.mockResolvedValue([]);
+    const result = await listTasks(query("month=2026-12&place=BAS"));
+    m.states.mockResolvedValue([{ code: "FO-26-99999", status: "En revisión", planDate: new Date("2026-12-02T00:00:00Z"), import: { importedAt: synced } }]);
+    clearSyncedCache();
+    const review = await listTasks(query("month=2026-12&place=BAS"));
+    expect(result.progressCounts.REALIZADO).toBe(1);
+    expect(review.items.map((t) => [t.code, t.status, t.progress, t.dateSource])).toEqual([["FO-26-99999", "IN_REVIEW", "REALIZADO", "SIN_FECHA"]]);
+    expect(review.progressCounts).toEqual({ REALIZADO: 1 });
+    expect(review.statusCounts).toMatchObject({ IN_REVIEW: 1 });
+    // Not hidden in a shorter period of its plan month either.
+    expect((await listTasks(query("week=2026-12-09&progress=REALIZADO&place=BAS"))).items.map((t) => t.code)).toEqual(["FO-26-99999"]);
+  });
+  it("takes the newer status when the n8n row is older than the direct synchronization", async () => {
+    // FO-26-793247 (correctivo, JU00084, NON): n8n kept "En proceso", Sytex has it En revisión since the technician closed it.
+    m.correctivos.mockResolvedValue([row({ id: BigInt(4), codigo: "FO-26-793247", estado: "En proceso", proyecto: "NON - MCC Correctivo", codigos_sitios_afectados: "JU00084",
+      sincronizado_el: new Date("2026-12-01T12:00:00Z"), en_revision_el: null, aprobado_el: null, aprobado_con_pendientes_el: null })]);
+    m.states.mockResolvedValue([{ code: "FO-26-793247", status: "En revisión", planDate: new Date("2026-12-01T00:00:00Z"), import: { importedAt: synced } }]);
+    m.answers.mockResolvedValue([]);
+    const result = await listTasks(query("month=2026-12&place=NON&type=CORRECTIVE"));
+    expect(result.items.map((t) => [t.code, t.status, t.sourceStatus, t.progress])).toEqual([["FO-26-793247", "IN_REVIEW", "En revisión", "REALIZADO"]]);
+    expect(result.progressCounts).toEqual({ REALIZADO: 1 });
+    // A newer n8n row keeps its own status.
+    m.states.mockResolvedValue([{ code: "FO-26-793247", status: "Abierto", planDate: null, import: { importedAt: new Date("2026-11-30T12:00:00Z") } }]);
+    clearSyncedCache();
+    expect((await listTasks(query("type=CORRECTIVE&place=NON"))).items.find((t) => t.code === "FO-26-793247")?.status).toBe("IN_PROGRESS");
+  });
   it("filters by day in Argentina, corrective forms and zone; pending forms by plan month", async () => {
-    expect((await listTasks(query("day=2026-12-03&progress=REALIZADO"))).items.map((t) => t.code)).toEqual(["FO-26-773997"]);
+    // FO-26-99999 is done with no date at all: it shows on every day of its plan month instead of vanishing.
+    expect((await listTasks(query("day=2026-12-03&progress=REALIZADO"))).items.map((t) => [t.code, t.dateSource])).toEqual([["FO-26-773997", "FIN_TAREAS"], ["FO-26-99999", "SIN_FECHA"]]);
     expect((await listTasks(query("type=CORRECTIVE"))).items.map((t) => t.code)).toEqual(["FO-26-773997"]);
     expect((await listTasks(query("place=PCS&month=2026-12&progress=PENDIENTE"))).items.map((t) => t.code)).toEqual(["FO-26-100002"]);
     expect((await listTasks(query("month=2026-11"))).items).toEqual([]);

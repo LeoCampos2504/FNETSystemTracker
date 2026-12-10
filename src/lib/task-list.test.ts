@@ -77,7 +77,9 @@ describe("task list filters", () => {
   });
   it("puts a done form in the period of its realization day and a pending one in its plan month", () => {
     expect(inPeriod({ progress: "REALIZADO", day: "2026-12-03", planMonth: "2026-11" }, "2026-12-01", "2026-12-07")).toBe(true);
-    expect(inPeriod({ progress: "REALIZADO", day: null, planMonth: "2026-12" }, "2026-12-01", "2026-12-07")).toBe(false);
+    // A done form without any date is never hidden: it counts in its plan month.
+    expect(inPeriod({ progress: "REALIZADO", day: null, planMonth: "2026-12" }, "2026-12-01", "2026-12-07")).toBe(true);
+    expect(inPeriod({ progress: "REALIZADO", day: null, planMonth: "2026-11" }, "2026-12-01", "2026-12-07")).toBe(false);
     expect(inPeriod({ progress: "PENDIENTE", day: null, planMonth: "2026-12" }, "2026-12-07", "2026-12-13")).toBe(true);
     expect(inPeriod({ progress: "PENDIENTE", day: null, planMonth: "2026-11" }, "2026-12-07", "2026-12-13")).toBe(false);
   });

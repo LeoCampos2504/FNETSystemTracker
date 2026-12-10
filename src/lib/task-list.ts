@@ -207,11 +207,12 @@ const fold = (value: string) => value.normalize("NFD").replace(/[̀-ͯ]/g, "").t
 
 /**
  * A done form is in the period when its realization day is; a pending or cancelled one when its plan month
- * overlaps the period (it is due then). With no period, every form is in.
+ * overlaps the period (it is due then). A done form without any date is never hidden: it counts in its plan month.
+ * With no period, every form is in.
  */
 export function inPeriod(item: Pick<TaskListItem, "progress" | "day" | "planMonth">, from: string, to: string): boolean {
   if (!from && !to) return true;
-  if (item.progress === "REALIZADO") return !!item.day && (!from || item.day >= from) && (!to || item.day <= to);
+  if (item.progress === "REALIZADO" && item.day) return (!from || item.day >= from) && (!to || item.day <= to);
   return !!item.planMonth && (!from || item.planMonth >= from.slice(0, 7)) && (!to || item.planMonth <= to.slice(0, 7));
 }
 
