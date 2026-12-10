@@ -31,6 +31,7 @@ describe("Railway application database preparation", () => {
       "supply_invoices", "supply_invoice_lines", "supply_invoice_attachments", "supply_invoice_events", "supply_handoffs", "supply_movements", "supply_consumption_forms",
       "ops_user_access", "ops_preferences", "ops_days", "ops_visits", "ops_visit_shifts", "ops_supply_reviews", "ops_review_files", "ops_events",
       "ops_guard_weeks", "ops_guard_periods", "ops_holidays", "ops_visit_hours", "ops_ctic_users",
+      "ops_visit_reschedules", "ops_visit_plans",
     ].sort());
     for (const { sql } of createMigrations) {
       expect(sql).not.toMatch(/^\s*(?:ALTER|DROP|TRUNCATE|DELETE|UPDATE)\b/im);

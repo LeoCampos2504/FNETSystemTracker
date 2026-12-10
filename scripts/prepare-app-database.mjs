@@ -33,6 +33,7 @@ const ownedMigrations = [
   "20261209_add_fuel_reports",
   fuelSubzoneMigration,
   fuelMendelMigration,
+  "20261212_add_visit_planning",
 ];
 const ownedTables = new Set([
   "fnet_audit_people", "fnet_audit_records", "fnet_audit_files",
@@ -47,6 +48,7 @@ const ownedTables = new Set([
   "supply_invoices", "supply_invoice_lines", "supply_invoice_attachments", "supply_invoice_events", "supply_handoffs", "supply_movements", "supply_consumption_forms",
   "ops_user_access", "ops_preferences", "ops_days", "ops_visits", "ops_visit_shifts", "ops_supply_reviews", "ops_review_files", "ops_events",
   "ops_guard_weeks", "ops_guard_periods", "ops_holidays", "ops_visit_hours", "ops_ctic_users",
+  "ops_visit_reschedules", "ops_visit_plans",
 ]);
 
 export function readAppMigrations() {
