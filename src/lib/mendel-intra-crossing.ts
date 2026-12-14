@@ -1,6 +1,7 @@
 import type { IntraTransaction, IntraUsage } from '@/contracts/intra-transactions';
 import { fold } from './filters';
 import { invoiceNumberKey } from './intra-transactions';
+import { invoiceMatcher, type IntraInvoice } from './intra-invoice-list';
 import { includedSupplyTerms, intraLoadedProducts, loadedProductHints } from './intra-supply-catalog';
 
 /** Only these Mendel budgets are loaded to Intra: every CIVIL zone and COMBUSTIBLE. */
@@ -51,8 +52,10 @@ export type CrossingRow = CrossingPurchase & {
   reason: string | null;
   /** What decided the state: the Intra listing, a hand mark, an observation, keywords or nothing. */
   source: CrossingSource;
+  /** The invoice of the Intra invoice list that matched, with the analyst review (approximate = point of sale differs by a digit). */
+  intraInvoice?: { invoice: string; region: string; zone: string; subZone: string; analystStatus: string; analystComment: string; contractorComment: string; approximate: boolean } | null;
 };
-export type CrossingSource = 'LISTING' | 'MANUAL_UPLOADED' | 'OBSERVATION' | 'MANUAL_NOT_REQUIRED' | 'KEYWORDS' | 'NONE';
+export type CrossingSource = 'LISTING' | 'INVOICE_LIST' | 'INVOICE_LIST_APPROX' | 'MANUAL_UPLOADED' | 'OBSERVATION' | 'MANUAL_NOT_REQUIRED' | 'KEYWORDS' | 'NONE';
 
 const includedPatterns = includedSupplyTerms.map(term => ({ label: term.label, regex: new RegExp('\\b(' + term.pattern + ')\\b') }));
 const loadedHints = new RegExp('\\b(' + loadedProductHints + ')\\b');
@@ -77,7 +80,8 @@ export function includedSupplyReason(text: string) {
 }
 
 /** Crosses each Mendel purchase with the Intra listing by invoice number (0004-00011178 = 00004-00011178). */
-export function crossMendelWithIntra(purchases: CrossingPurchase[], listing: IntraTransaction[], usage: IntraUsage[] = []) {
+export function crossMendelWithIntra(purchases: CrossingPurchase[], listing: IntraTransaction[], usage: IntraUsage[] = [], invoices: IntraInvoice[] = []) {
+  const matchInvoice = invoiceMatcher(invoices);
   const byInvoice = new Map<string, IntraTransaction[]>();
   for (const line of [...listing, ...usage]) {
     const key = invoiceNumberKey(line.invoice);
@@ -93,13 +97,19 @@ export function crossMendelWithIntra(purchases: CrossingPurchase[], listing: Int
       const found = key ? byInvoice.get(key) ?? [] : [];
       const empty = { lines: 0, downloaded: 0, products: [] as string[], rejected: 0 };
       if (!found.length) {
+        // The Intra invoice list is one more automatic source: what was marked by hand still wins over it.
+        const { matches, ambiguous } = matchInvoice(purchase.invoice);
+        const first = matches[0] ?? null;
+        const match = first ? { invoice: first.invoice.invoice, region: first.invoice.region, zone: first.invoice.zone, subZone: first.invoice.subZone, analystStatus: first.invoice.analystStatus, analystComment: first.invoice.analystComment, contractorComment: first.invoice.contractorComment, approximate: first.approximate } : null;
+        const manual = { ...empty, intraInvoice: match };
         // What was marked by hand in the purchase control always wins over the automatic guess.
-        if (purchase.manualUploaded === true) return { ...purchase, ...empty, state: 'UPLOADED', source: 'MANUAL_UPLOADED', reason: 'Marcada a mano como subida' };
-        if (observationSaysIncluded(purchase.observation)) return { ...purchase, ...empty, state: 'INCLUDED', source: 'OBSERVATION', reason: 'Tu observación dice que es incluido' };
-        if (purchase.requiresIntra === false) return { ...purchase, ...empty, state: 'INCLUDED', source: 'MANUAL_NOT_REQUIRED', reason: 'Marcado a mano: no se carga en Intra' };
+        if (purchase.manualUploaded === true) return { ...purchase, ...manual, state: 'UPLOADED', source: 'MANUAL_UPLOADED', reason: 'Marcada a mano como subida' };
+        if (observationSaysIncluded(purchase.observation)) return { ...purchase, ...manual, state: 'INCLUDED', source: 'OBSERVATION', reason: 'Tu observación dice que es incluido' };
+        if (purchase.requiresIntra === false) return { ...purchase, ...manual, state: 'INCLUDED', source: 'MANUAL_NOT_REQUIRED', reason: 'Marcado a mano: no se carga en Intra' };
+        if (match) return { ...purchase, ...empty, state: 'UPLOADED', source: match.approximate ? 'INVOICE_LIST_APPROX' : 'INVOICE_LIST', reason: match.approximate ? `Coincidencia aproximada con ${match.invoice} de Intra: revisar` : null, intraInvoice: match };
         const guess = purchase.requiresIntra === true || purchase.manualUploaded === false ? null : includedSupplyReason([purchase.comment, purchase.description].join(' '));
         if (guess) return { ...purchase, ...empty, state: 'INCLUDED', source: 'KEYWORDS', reason: 'Insumo incluido detectado: ' + guess };
-        return { ...purchase, ...empty, state: key ? 'NOT_UPLOADED' : 'NO_INVOICE', source: 'NONE', reason: null };
+        return { ...purchase, ...empty, state: key ? 'NOT_UPLOADED' : 'NO_INVOICE', source: 'NONE', reason: ambiguous.length ? 'Podría ser ' + [...new Set(ambiguous.map(item => item.invoice))].join(' o ') + ' de Intra: confirmar' : null };
       }
       return {
         ...purchase, state: 'UPLOADED', source: 'LISTING', reason: null, lines: found.length,

@@ -5,6 +5,7 @@ import { operationalDateKey } from '@/lib/operational-timezone';
 import { getPrismaClient } from '@/server/prisma';
 import { requireAdminSession } from '@/server/services/auth-sessions';
 import { purchaseIntraStates, type IntraDb } from '@/server/services/mendel-intra-control';
+import { latestIntraInvoices } from '@/server/services/intra-invoice-list';
 import { latestIntraUsage } from '@/server/services/intra-usage';
 
 export const dynamic = 'force-dynamic';
@@ -14,7 +15,7 @@ export async function GET() {
   if (!authorization.ok) return authorization.response;
   try {
     const db = getPrismaClient();
-    const [purchases, [latestReport], usage] = await Promise.all([
+    const [purchases, [latestReport], usage, invoiceList] = await Promise.all([
       db.$queryRaw<{ id: string; date: Date; user: string | null; merchant: string | null; amount: string; currency: string; budget: string | null; status: string | null; invoice: string | null; comment: string | null; description: string | null; requires: boolean | null }[]>`
         SELECT t.transaction_id AS id, t.transaction_date AS date, t.user_name AS "user", t.merchant, t.total_amount::text AS amount, t.currency, t.budget, t.transaction_status AS status,
                COALESCE(NULLIF(d.manual_invoice,''), NULLIF(d.source_invoice,'')) AS invoice, c.comment, d.source_description AS description, d.requires_intra AS requires
@@ -23,6 +24,7 @@ export async function GET() {
         WHERE t.transaction_date >= ${new Date(crossingFrom + 'T00:00:00-03:00')}`,
       db.$queryRaw<{ detail: IntraTransactionReport }[]>`SELECT detail FROM ops_events WHERE resource_key='intra:transaction-report:v1' AND action='INTRA_TRANSACTION_REPORT' ORDER BY created_at DESC,id DESC LIMIT 1`,
       latestIntraUsage(db),
+      latestIntraInvoices(db),
     ]);
     const ids = JSON.stringify(purchases.map(row => row.id));
     const [observations, states] = await Promise.all([
@@ -44,8 +46,8 @@ export async function GET() {
     }
     return NextResponse.json({
       excluded: [...excluded].map(([budget, count]) => ({ budget, count })).sort((a, b) => b.count - a.count),
-      rows: crossMendelWithIntra(items, latestReport?.detail.rows ?? [], usage?.rows ?? []), from: crossingFrom,
-      intra: { listing: latestReport?.detail ? { fileName: latestReport.detail.fileName, importedAt: latestReport.detail.importedAt } : null, usage: usage ? { fileName: usage.fileName, importedAt: usage.importedAt } : null },
+      rows: crossMendelWithIntra(items, latestReport?.detail.rows ?? [], usage?.rows ?? [], invoiceList?.rows ?? []), from: crossingFrom,
+      intra: { listing: latestReport?.detail ? { fileName: latestReport.detail.fileName, importedAt: latestReport.detail.importedAt } : null, invoices: invoiceList ? { fileName: invoiceList.fileName, importedAt: invoiceList.importedAt } : null, usage: usage ? { fileName: usage.fileName, importedAt: usage.importedAt } : null },
     }, { headers: { 'Cache-Control': 'private, no-store' } });
   } catch {
     return NextResponse.json({ code: 'CROSSING_UNAVAILABLE' }, { status: 500 });

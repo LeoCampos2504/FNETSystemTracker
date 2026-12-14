@@ -93,3 +93,16 @@ describe('marcas a mano del control de compras', () => {
     expect(row.state).toBe('NOT_UPLOADED');
   });
 });
+
+describe('Intra invoice list as a source', () => {
+  const list = [{ row: 2, invoice: '4535-00000800', region: 'BLAP', zone: 'BA', subZone: 'X', invoiceDate: '2026-12-01', loadedAt: '2026-12-02', total: 0, certifiable: 0, approvedDownload: false, settled: false, analystStatus: 'REVISION', analystComment: 'Falta remito', contractorComment: '' }];
+  const base = { transactionId: 't1', date: '2026-12-05', user: null, merchant: 'Easy', amount: 10, currency: 'ARS', budget: 'CIVIL - NOA', invoice: '14535-00000800', status: 'OK' };
+  it('marks it uploaded as approximate and keeps the analyst review', () => {
+    const [row] = crossMendelWithIntra([base], [], [], list);
+    expect(row).toMatchObject({ state: 'UPLOADED', source: 'INVOICE_LIST_APPROX', intraInvoice: { analystStatus: 'REVISION', approximate: true } });
+  });
+  it('lets the manual marks of the purchase control win, still showing the review', () => {
+    const [row] = crossMendelWithIntra([{ ...base, requiresIntra: false }], [], [], list);
+    expect(row).toMatchObject({ state: 'INCLUDED', source: 'MANUAL_NOT_REQUIRED', intraInvoice: { analystComment: 'Falta remito' } });
+  });
+});
