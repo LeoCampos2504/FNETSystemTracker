@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { CheckCircle2 } from "lucide-react";
 import type { TrayRow } from "@/lib/mendel-bandeja";
+import { sharedExpenseSchema } from "@/server/mendel-zone-input";
 import type { SourceRefreshResult, SourceRefreshRow } from '@/lib/mendel-source-refresh';
 import { loadZoneHistory, type ZoneHistoryItem } from "@/lib/mendel-zone-history";
 import styles from "./mendel-zone-tray.module.css";
@@ -30,8 +31,16 @@ export async function refreshZoneRows(rows: SourceRefreshRow[], progress: (resul
   }
   await flush(); return total;
 }
+const FIELD_LABELS: Record<string, string> = { transactionId: "ID transacción", zone: "zona", date: "fecha", person: "usuario", merchant: "comercio", amount: "importe", currency: "moneda", budget: "presupuesto", notes: "notas", approvalNotes: "nota de aprobación", locality: "localidad", coordinator: "coordinador", paymentStatus: "estado transacción", officialApproval: "estado de aprobación", zoneSource: "fuente de zona", documentName: "nombre PDF", receiptStatus: "estado comprobación", auditNotes: "notas de auditoría" };
 export async function publishZoneRows(rows: TrayRow[], progress: (count: number) => void, newOnly = false) {
   if (!rows.length || rows.some(r => !r.transactionId || !r.zone)) throw new Error("Cada gasto a compartir debe tener ID real de Mendel y zona asignada. Revisá los filtros y las zonas faltantes.");
+  // Same schema as the server: name the exact expense and field instead of a generic INPUT_INVALID.
+  const invalid: string[] = [];
+  for (const row of rows) {
+    const parsed = sharedExpenseSchema.safeParse(Object.fromEntries(payloadKeys.map(key => [key, row[key]])));
+    if (!parsed.success) invalid.push(`${row.transactionId || "(sin ID)"}: ${[...new Set(parsed.error.issues.map(i => FIELD_LABELS[String(i.path[0])] || String(i.path[0] || "fila")))].join(", ")}`);
+  }
+  if (invalid.length) throw new Error(`${invalid.length} gastos del CSV tienen datos inválidos (campo vacío, demasiado largo o fecha no reconocida). Corregilos en el CSV y volvé a cargarlo. ${invalid.slice(0, 8).join(" · ")}${invalid.length > 8 ? " · …" : ""}`);
   let batch: unknown[] = [], count = 0;
   async function flush() { if (!batch.length) return; const result = await zonePost({ action: "publish", rows: batch, newOnly }); count += result.saved; progress(count); batch = []; }
   for (const row of rows) {
