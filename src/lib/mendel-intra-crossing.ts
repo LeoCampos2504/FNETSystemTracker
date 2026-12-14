@@ -1,7 +1,7 @@
 import type { IntraTransaction, IntraUsage } from '@/contracts/intra-transactions';
 import { fold } from './filters';
 import { invoiceNumberKey } from './intra-transactions';
-import { includedSupplyTerms, intraLoadedProducts } from './intra-supply-catalog';
+import { includedSupplyTerms, intraLoadedProducts, loadedProductHints } from './intra-supply-catalog';
 
 /** Only these Mendel budgets are loaded to Intra: every CIVIL zone and COMBUSTIBLE. */
 export const crossingFrom = '2026-09-01';
@@ -13,10 +13,10 @@ export const inCrossingScope = (budget: string | null | undefined) => {
 const mealPattern = /\b(almuerzos?|cenas?|comidas?|desayunos?|meriendas?|viandas?|refrigerios?|menu|viaticos?)\b/;
 const toyotaPattern = /\btoyota\b/;
 /** Why a Mendel purchase is outside the Intra cross-check (null when it belongs in it). */
-export function outOfScopeReason(purchase: Pick<CrossingPurchase, 'budget' | 'comment' | 'description' | 'merchant' | 'status'>) {
+export function outOfScopeReason(purchase: Pick<CrossingPurchase, 'budget' | 'comment' | 'description' | 'merchant' | 'status' | 'observation'>) {
   if (/rechaz/i.test(purchase.status ?? '')) return null; // rejected purchases are dropped, not reported
   if (!inCrossingScope(purchase.budget)) return purchase.budget || 'Sin presupuesto';
-  const text = fold([purchase.comment, purchase.description, purchase.merchant].join(' '));
+  const text = fold([purchase.comment, purchase.observation, purchase.description, purchase.merchant].join(' '));
   if (toyotaPattern.test(text)) return 'Toyota';
   if (mealPattern.test(text)) return 'Almuerzos y comidas';
   return null;
@@ -31,6 +31,16 @@ export type CrossingPurchase = {
   description?: string | null;
   /** Manual "Debe cargarse en Intra" of the purchase: true / false / not decided. */
   requiresIntra?: boolean | null;
+  /** Manual "Subido a Intra" of the purchase control: true / false / not confirmed. */
+  manualUploaded?: boolean | null;
+  /** FNET observation typed by hand in the purchase control. */
+  observation?: string | null;
+};
+
+/** The observation says the purchase is an included supply ("incluido", "insumos incluidos"), not "no incluido". */
+export const observationSaysIncluded = (text: string | null | undefined) => {
+  const folded = fold(text ?? '');
+  return /\bincluid[oa]s?\b/.test(folded) && !/\bno (esta |est[aá] )?incluid[oa]s?\b/.test(folded);
 };
 export type CrossingState = 'UPLOADED' | 'NOT_UPLOADED' | 'NO_INVOICE' | 'INCLUDED';
 export type CrossingRow = CrossingPurchase & {
@@ -42,14 +52,25 @@ export type CrossingRow = CrossingPurchase & {
 };
 
 const includedPatterns = includedSupplyTerms.map(term => ({ label: term.label, regex: new RegExp('\\b(' + term.pattern + ')\\b') }));
+const loadedHints = new RegExp('\\b(' + loadedProductHints + ')\\b');
 const loadedNames = intraLoadedProducts.map(name => fold(name).trim()).filter(name => name.length >= 4);
 
-/** Text of the purchase says it is an included supply and mentions nothing that is loaded to Intra. */
+/**
+ * The text says the purchase is an included supply (not loaded to Intra). It is only reported when
+ * nothing else in the text is a product that does get loaded: one such product is enough to load it.
+ */
 export function includedSupplyReason(text: string) {
   const folded = fold(text);
-  const hit = includedPatterns.find(term => term.regex.test(folded));
-  if (!hit || loadedNames.some(name => folded.includes(name))) return null;
-  return hit.label;
+  let rest = folded, first: string | null = null;
+  for (const term of includedPatterns) {
+    const found = rest.match(term.regex);
+    if (!found) continue;
+    first ??= term.label;
+    rest = rest.replace(new RegExp(term.regex.source, 'g'), ' ');
+  }
+  if (!first) return null;
+  if (loadedNames.some(name => folded.includes(name)) || loadedHints.test(rest)) return null;
+  return first;
 }
 
 /** Crosses each Mendel purchase with the Intra listing by invoice number (0004-00011178 = 00004-00011178). */
@@ -69,8 +90,11 @@ export function crossMendelWithIntra(purchases: CrossingPurchase[], listing: Int
       const found = key ? byInvoice.get(key) ?? [] : [];
       const empty = { lines: 0, downloaded: 0, products: [] as string[], rejected: 0 };
       if (!found.length) {
+        // What was marked by hand in the purchase control always wins over the automatic guess.
+        if (purchase.manualUploaded === true) return { ...purchase, ...empty, state: 'UPLOADED', reason: 'Marcada a mano como subida' };
+        if (observationSaysIncluded(purchase.observation)) return { ...purchase, ...empty, state: 'INCLUDED', reason: 'Tu observación dice que es incluido' };
         if (purchase.requiresIntra === false) return { ...purchase, ...empty, state: 'INCLUDED', reason: 'Marcado a mano: no se carga en Intra' };
-        const guess = purchase.requiresIntra === true ? null : includedSupplyReason([purchase.comment, purchase.description].join(' '));
+        const guess = purchase.requiresIntra === true || purchase.manualUploaded === false ? null : includedSupplyReason([purchase.comment, purchase.description].join(' '));
         if (guess) return { ...purchase, ...empty, state: 'INCLUDED', reason: 'Insumo incluido detectado: ' + guess };
         return { ...purchase, ...empty, state: key ? 'NOT_UPLOADED' : 'NO_INVOICE', reason: null };
       }

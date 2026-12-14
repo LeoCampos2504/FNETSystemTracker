@@ -29,7 +29,7 @@ export function MendelIntraCrossing() {
     return () => { active = false; };
   }, []);
   const count = (state: CrossingState) => data?.rows.filter(row => row.state === state).length ?? 0;
-  const shown = useMemo(() => (data?.rows ?? []).filter(row => (filter === "ALL" || row.state === filter) && (!query.trim() || fold([row.user, row.merchant, row.invoice, row.transactionId, row.budget, row.comment].join(" ")).includes(fold(query)))), [data, filter, query]);
+  const shown = useMemo(() => (data?.rows ?? []).filter(row => (filter === "ALL" || row.state === filter) && (!query.trim() || fold([row.user, row.merchant, row.invoice, row.transactionId, row.budget, row.comment, row.observation].join(" ")).includes(fold(query)))), [data, filter, query]);
   const pendingAmount = useMemo(() => (data?.rows ?? []).filter(row => row.state === "NOT_UPLOADED").reduce((sum, row) => sum + row.amount, 0), [data]);
 
   return <main className="mendel-page">
@@ -53,13 +53,13 @@ export function MendelIntraCrossing() {
         <input type="search" placeholder="Buscar persona, comercio, factura o comentario" value={query} onChange={event => setQuery(event.target.value)} aria-label="Buscar" /></div>
       <div className={x.wrap}><table className={x.table}>
         <colgroup><col style={{ width: 170 }} /><col style={{ width: 82 }} /><col style={{ width: 150 }} /><col style={{ width: 170 }} /><col style={{ width: 100 }} /><col style={{ width: 120 }} /><col style={{ width: 110 }} /><col /></colgroup>
-        <thead><tr><th>Estado en Intra</th><th>Fecha</th><th>Persona</th><th>Comercio</th><th>Presupuesto</th><th>N° factura</th><th className={x.num}>Importe</th><th>Comentario de Mendel</th></tr></thead><tbody>
+        <thead><tr><th>Estado en Intra</th><th>Fecha</th><th>Persona</th><th>Comercio</th><th>Presupuesto</th><th>N° factura</th><th className={x.num}>Importe</th><th>Comentario de Mendel y observación</th></tr></thead><tbody>
         {shown.map(row => <tr key={row.transactionId} className={tone[row.state]}>
           <td><span className={x.badge}>{labels[row.state]}</span>{row.reason && <span className={x.detail}>{row.reason}</span>}{row.state === "UPLOADED" && <span className={x.detail}>{row.lines} renglones · {row.downloaded} descargados{row.rejected ? ` · ${row.rejected} rechazados` : ""}</span>}</td>
-          <td>{day(row.date)}</td><td>{row.user ?? "—"}</td><td>{row.merchant ?? "—"}</td><td>{row.budget ?? "—"}</td><td>{row.invoice ?? "—"}</td><td className={x.num}>{money(row.amount, row.currency)}</td><td className={x.comment}>{row.comment || "Sin comentario"}</td></tr>)}
+          <td>{day(row.date)}</td><td>{row.user ?? "—"}</td><td>{row.merchant ?? "—"}</td><td>{row.budget ?? "—"}</td><td>{row.invoice ?? "—"}</td><td className={x.num}>{money(row.amount, row.currency)}</td><td className={x.comment}>{row.comment || "Sin comentario"}{row.observation && <span className={x.detail}><strong>Tu observación:</strong> {row.observation}</span>}</td></tr>)}
         {data && !shown.length && <tr><td colSpan={8}>Nada para mostrar con este filtro.</td></tr>}
       </tbody></table></div>
     </section>
-    <p className="mendel-footnote">El cruce es automático por número de factura (0004-00011178 y 00004-00011178 son la misma). Una factura cuenta como subida si aparece en el Listado de transacciones o en el export de Insumos de Intra. Los «insumos incluidos» (bulonería, lijas, siliconas, etc., según el listado de FNET) no se suben a Intra: se detectan por el comentario y la descripción de Mendel, o por la marca manual «Debe cargarse en Intra». Es una detección por palabras, revisá las que figuren como incluidas. Quedan fuera del cruce viáticos, flota, administración, almuerzos y comidas, todo lo que diga Toyota y los gastos rechazados. Si una compra mezcla un insumo incluido con un producto que sí se carga, se sube igual.</p>
+    <p className="mendel-footnote">El cruce es automático por número de factura (0004-00011178 y 00004-00011178 son la misma). Una factura cuenta como subida si aparece en el Listado de transacciones o en el export de Insumos de Intra. Lo que marcaste a mano en el control de compras («Subido a Intra» y tus observaciones que dicen «incluido») manda sobre todo lo demás. Los «insumos incluidos» (bulonería, lijas, siliconas, etc., según el listado de FNET) no se suben a Intra: se detectan por el comentario y la descripción de Mendel, o por la marca manual «Debe cargarse en Intra». Es una detección por palabras, revisá las que figuren como incluidas. Quedan fuera del cruce viáticos, flota, administración, almuerzos y comidas, todo lo que diga Toyota y los gastos rechazados. Si una compra mezcla un insumo incluido con un producto que sí se carga, se sube igual.</p>
   </main>;
 }
