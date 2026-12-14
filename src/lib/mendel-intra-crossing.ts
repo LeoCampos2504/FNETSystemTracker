@@ -1,6 +1,7 @@
 import type { IntraTransaction, IntraUsage } from '@/contracts/intra-transactions';
 import { fold } from './filters';
 import { invoiceNumberKey } from './intra-transactions';
+import { includedSupplyTerms, intraLoadedProducts } from './intra-supply-catalog';
 
 /** Only these Mendel budgets are loaded to Intra: every CIVIL zone and COMBUSTIBLE. */
 export const crossingFrom = '2026-09-01';
@@ -14,13 +15,30 @@ export type CrossingPurchase = {
   amount: number; currency: string; budget: string | null; invoice: string | null; status: string | null;
   /** Comment typed in Mendel ("Notas" column of the export). */
   comment?: string | null;
+  /** Mendel invoice description ("Descripcion" column). */
+  description?: string | null;
+  /** Manual "Debe cargarse en Intra" of the purchase: true / false / not decided. */
+  requiresIntra?: boolean | null;
 };
-export type CrossingState = 'UPLOADED' | 'NOT_UPLOADED' | 'NO_INVOICE';
+export type CrossingState = 'UPLOADED' | 'NOT_UPLOADED' | 'NO_INVOICE' | 'INCLUDED';
 export type CrossingRow = CrossingPurchase & {
   state: CrossingState;
   /** Intra lines found for the invoice, in the transaction listing or the "Insumos" export. */
   lines: number; downloaded: number; products: string[]; rejected: number;
+  /** Why it is an included supply (not loaded to Intra), or what to double-check. */
+  reason: string | null;
 };
+
+const includedPatterns = includedSupplyTerms.map(term => ({ label: term.label, regex: new RegExp('\\b(' + term.pattern + ')\\b') }));
+const loadedNames = intraLoadedProducts.map(name => fold(name).trim()).filter(name => name.length >= 4);
+
+/** Text of the purchase says it is an included supply and mentions nothing that is loaded to Intra. */
+export function includedSupplyReason(text: string) {
+  const folded = fold(text);
+  const hit = includedPatterns.find(term => term.regex.test(folded));
+  if (!hit || loadedNames.some(name => folded.includes(name))) return null;
+  return hit.label;
+}
 
 /** Crosses each Mendel purchase with the Intra listing by invoice number (0004-00011178 = 00004-00011178). */
 export function crossMendelWithIntra(purchases: CrossingPurchase[], listing: IntraTransaction[], usage: IntraUsage[] = []) {
@@ -36,10 +54,16 @@ export function crossMendelWithIntra(purchases: CrossingPurchase[], listing: Int
     .filter(purchase => purchase.date >= crossingFrom && inCrossingScope(purchase.budget) && !/rechaz/i.test(purchase.status ?? ''))
     .map((purchase): CrossingRow => {
       const key = invoiceNumberKey(purchase.invoice);
-      if (!key) return { ...purchase, state: 'NO_INVOICE', lines: 0, downloaded: 0, products: [], rejected: 0 };
-      const found = byInvoice.get(key) ?? [];
+      const found = key ? byInvoice.get(key) ?? [] : [];
+      const empty = { lines: 0, downloaded: 0, products: [] as string[], rejected: 0 };
+      if (!found.length) {
+        if (purchase.requiresIntra === false) return { ...purchase, ...empty, state: 'INCLUDED', reason: 'Marcado a mano: no se carga en Intra' };
+        const guess = purchase.requiresIntra === true ? null : includedSupplyReason([purchase.comment, purchase.description].join(' '));
+        if (guess) return { ...purchase, ...empty, state: 'INCLUDED', reason: 'Insumo incluido detectado: ' + guess };
+        return { ...purchase, ...empty, state: key ? 'NOT_UPLOADED' : 'NO_INVOICE', reason: null };
+      }
       return {
-        ...purchase, state: found.length ? 'UPLOADED' : 'NOT_UPLOADED', lines: found.length,
+        ...purchase, state: 'UPLOADED', reason: null, lines: found.length,
         downloaded: found.filter(line => line.downloaded && !line.duplicate).length,
         rejected: found.filter(line => /rechazado/i.test(line.status)).length,
         products: [...new Set(found.map(line => line.product))].slice(0, 4),

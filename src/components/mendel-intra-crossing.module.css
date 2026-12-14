@@ -8,6 +8,8 @@
 .badge { display: inline-block; padding: 3px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; white-space: nowrap; }
 .not .badge { background: color-mix(in srgb, var(--red) 12%, var(--surface)); color: var(--red); }
 .none .badge { background: #fbf1da; color: #8a5d00; }
+.inc .badge { background: #e6edf7; color: #3d5a8a; }
+.inc td:first-child { box-shadow: inset 3px 0 0 #7d93bd; }
 .ok .badge { background: var(--green-tint); color: var(--green); }
 .detail { display: block; margin-top: 3px; color: var(--muted); font-size: 11px; }
 .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }

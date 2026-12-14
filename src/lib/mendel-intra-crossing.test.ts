@@ -23,3 +23,21 @@ describe('crossMendelWithIntra', () => {
     expect(inCrossingScope('FLOTA VEHICULOS')).toBe(false);
   });
 });
+
+describe('insumos incluidos', () => {
+  it('treats a purchase of included supplies as not loaded to Intra', () => {
+    const [row] = crossMendelWithIntra([purchase({ invoice: '0001-00000009', comment: 'Compra de bulones y tuercas para ST00201' })], []);
+    expect(row).toMatchObject({ state: 'INCLUDED', reason: 'Insumo incluido detectado: Bulones' });
+  });
+  it('keeps it pending when the text also names a product that is loaded to Intra', () => {
+    const [row] = crossMendelWithIntra([purchase({ invoice: '0001-00000009', comment: 'Bulones y Bomba de agua' })], []);
+    expect(row.state).toBe('NOT_UPLOADED');
+  });
+  it('lets the manual "Debe cargarse en Intra" decide', () => {
+    const rows = crossMendelWithIntra([
+      purchase({ transactionId: 'no', invoice: '0001-00000009', requiresIntra: false }),
+      purchase({ transactionId: 'si', invoice: '0001-00000010', comment: 'tornillos', requiresIntra: true }),
+    ], []);
+    expect(rows.map(row => [row.transactionId, row.state]).sort()).toEqual([['no', 'INCLUDED'], ['si', 'NOT_UPLOADED']]);
+  });
+});
