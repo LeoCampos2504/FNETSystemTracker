@@ -13,10 +13,10 @@ export const inCrossingScope = (budget: string | null | undefined) => {
 const mealPattern = /\b(almuerzos?|cenas?|comidas?|desayunos?|meriendas?|viandas?|refrigerios?|menu|viaticos?)\b/;
 const toyotaPattern = /\btoyota\b/;
 /** Why a Mendel purchase is outside the Intra cross-check (null when it belongs in it). */
-export function outOfScopeReason(purchase: Pick<CrossingPurchase, 'budget' | 'comment' | 'description' | 'merchant' | 'status'>) {
+export function outOfScopeReason(purchase: Pick<CrossingPurchase, 'budget' | 'comment' | 'description' | 'merchant' | 'status' | 'observation'>) {
   if (/rechaz/i.test(purchase.status ?? '')) return null; // rejected purchases are dropped, not reported
   if (!inCrossingScope(purchase.budget)) return purchase.budget || 'Sin presupuesto';
-  const text = fold([purchase.comment, purchase.description, purchase.merchant].join(' '));
+  const text = fold([purchase.comment, purchase.observation, purchase.description, purchase.merchant].join(' '));
   if (toyotaPattern.test(text)) return 'Toyota';
   if (mealPattern.test(text)) return 'Almuerzos y comidas';
   return null;
@@ -31,6 +31,16 @@ export type CrossingPurchase = {
   description?: string | null;
   /** Manual "Debe cargarse en Intra" of the purchase: true / false / not decided. */
   requiresIntra?: boolean | null;
+  /** Manual "Subido a Intra" of the purchase control: true / false / not confirmed. */
+  manualUploaded?: boolean | null;
+  /** FNET observation typed by hand in the purchase control. */
+  observation?: string | null;
+};
+
+/** The observation says the purchase is an included supply ("incluido", "insumos incluidos"), not "no incluido". */
+export const observationSaysIncluded = (text: string | null | undefined) => {
+  const folded = fold(text ?? '');
+  return /\bincluid[oa]s?\b/.test(folded) && !/\bno (esta |est[aá] )?incluid[oa]s?\b/.test(folded);
 };
 export type CrossingState = 'UPLOADED' | 'NOT_UPLOADED' | 'NO_INVOICE' | 'INCLUDED';
 export type CrossingRow = CrossingPurchase & {
@@ -80,8 +90,11 @@ export function crossMendelWithIntra(purchases: CrossingPurchase[], listing: Int
       const found = key ? byInvoice.get(key) ?? [] : [];
       const empty = { lines: 0, downloaded: 0, products: [] as string[], rejected: 0 };
       if (!found.length) {
+        // What was marked by hand in the purchase control always wins over the automatic guess.
+        if (purchase.manualUploaded === true) return { ...purchase, ...empty, state: 'UPLOADED', reason: 'Marcada a mano como subida' };
+        if (observationSaysIncluded(purchase.observation)) return { ...purchase, ...empty, state: 'INCLUDED', reason: 'Tu observación dice que es incluido' };
         if (purchase.requiresIntra === false) return { ...purchase, ...empty, state: 'INCLUDED', reason: 'Marcado a mano: no se carga en Intra' };
-        const guess = purchase.requiresIntra === true ? null : includedSupplyReason([purchase.comment, purchase.description].join(' '));
+        const guess = purchase.requiresIntra === true || purchase.manualUploaded === false ? null : includedSupplyReason([purchase.comment, purchase.description].join(' '));
         if (guess) return { ...purchase, ...empty, state: 'INCLUDED', reason: 'Insumo incluido detectado: ' + guess };
         return { ...purchase, ...empty, state: key ? 'NOT_UPLOADED' : 'NO_INVOICE', reason: null };
       }

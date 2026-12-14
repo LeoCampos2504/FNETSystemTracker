@@ -4,6 +4,7 @@ import { crossMendelWithIntra, crossingFrom, outOfScopeReason, type CrossingPurc
 import { operationalDateKey } from '@/lib/operational-timezone';
 import { getPrismaClient } from '@/server/prisma';
 import { requireAdminSession } from '@/server/services/auth-sessions';
+import { purchaseIntraStates, type IntraDb } from '@/server/services/mendel-intra-control';
 import { latestIntraUsage } from '@/server/services/intra-usage';
 
 export const dynamic = 'force-dynamic';
@@ -23,7 +24,15 @@ export async function GET() {
       db.$queryRaw<{ detail: IntraTransactionReport }[]>`SELECT detail FROM ops_events WHERE resource_key='intra:transaction-report:v1' AND action='INTRA_TRANSACTION_REPORT' ORDER BY created_at DESC,id DESC LIMIT 1`,
       latestIntraUsage(db),
     ]);
+    const ids = JSON.stringify(purchases.map(row => row.id));
+    const [observations, states] = await Promise.all([
+      db.$queryRaw<{ id: string; observation: string | null }[]>`SELECT DISTINCT ON (transaction_id) transaction_id AS id, after->>'observation' AS observation FROM mendel_purchase_detail_events WHERE transaction_id IN (SELECT jsonb_array_elements_text(${ids}::jsonb)) ORDER BY transaction_id,(after->>'version')::int DESC,created_at DESC,id DESC`,
+      purchaseIntraStates({ query: <T>(sql: string, values: unknown[] = []) => db.$queryRawUnsafe<T[]>(sql, ...values) } satisfies IntraDb, authorization.user,
+        purchases.map(row => ({ transactionId: row.id, transactionDate: row.date, userName: row.user, merchant: row.merchant, totalAmount: row.amount, currency: row.currency, budget: row.budget }))),
+    ]);
+    const observationById = new Map(observations.map(row => [row.id, row.observation]));
     const items: CrossingPurchase[] = purchases.map(row => ({
+      manualUploaded: states.get(row.id)?.uploaded ?? null, observation: observationById.get(row.id) ?? null,
       transactionId: row.id, date: operationalDateKey(row.date), user: row.user, merchant: row.merchant,
       amount: Number(row.amount), currency: row.currency, budget: row.budget, invoice: row.invoice, status: row.status, comment: row.comment, description: row.description, requiresIntra: row.requires,
     }));

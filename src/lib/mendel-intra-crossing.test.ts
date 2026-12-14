@@ -75,3 +75,21 @@ describe('detección de insumos incluidos con comentarios reales', () => {
     expect(included('Insumos para limpieza en gral')).toBe('Limpieza');
   });
 });
+
+describe('marcas a mano del control de compras', () => {
+  it('counts a purchase marked by hand as uploaded even if the invoice is not in the Intra listing', () => {
+    const [row] = crossMendelWithIntra([purchase({ invoice: '0001-00000009', manualUploaded: true })], []);
+    expect(row).toMatchObject({ state: 'UPLOADED', reason: 'Marcada a mano como subida' });
+  });
+  it('takes the hand-written observation "incluido" as an included supply, but not "no incluido"', () => {
+    const rows = crossMendelWithIntra([
+      purchase({ transactionId: 'a', invoice: '0001-00000009', observation: 'Insumos incluidos' }),
+      purchase({ transactionId: 'b', invoice: '0001-00000010', observation: 'No está incluido, falta subir' }),
+    ], []);
+    expect(rows.map(row => [row.transactionId, row.state]).sort()).toEqual([['a', 'INCLUDED'], ['b', 'NOT_UPLOADED']]);
+  });
+  it('does not guess "included" by keywords when it was explicitly marked as not uploaded', () => {
+    const [row] = crossMendelWithIntra([purchase({ invoice: '0001-00000009', comment: 'tornillos', manualUploaded: false })], []);
+    expect(row.state).toBe('NOT_UPLOADED');
+  });
+});
