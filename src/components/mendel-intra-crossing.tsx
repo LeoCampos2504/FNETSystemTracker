@@ -1,0 +1,58 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import { ArrowLeft } from "lucide-react";
+import type { CrossingRow, CrossingState } from "@/lib/mendel-intra-crossing";
+import { fold } from "@/lib/filters";
+import "./mendel-purchases-page.css";
+
+type Data = { rows: CrossingRow[]; from: string; intra: { listing: { fileName: string; importedAt: string } | null; usage: { fileName: string; importedAt: string } | null } };
+type Filter = CrossingState | "ALL";
+const labels: Record<CrossingState, string> = { NOT_UPLOADED: "Falta subir a Intra", NO_INVOICE: "Sin n° de factura en Mendel", UPLOADED: "Ya subida" };
+const money = (value: number, currency: string) => new Intl.NumberFormat("es-AR", { style: "currency", currency: currency || "ARS" }).format(value);
+const day = (value: string) => value.split("-").reverse().join("/");
+
+export function MendelIntraCrossing() {
+  const [data, setData] = useState<Data | null>(null);
+  const [error, setError] = useState("");
+  const [filter, setFilter] = useState<Filter>("NOT_UPLOADED");
+  const [query, setQuery] = useState("");
+  useEffect(() => {
+    let active = true;
+    fetch("/api/mendel/intra-crossing", { cache: "no-store" })
+      .then(async response => { if (!response.ok) throw new Error(response.status === 401 ? "Tu sesión venció. Volvé a ingresar." : "No pudimos armar el cruce."); return await response.json() as Data; })
+      .then(result => { if (active) setData(result); })
+      .catch((cause: unknown) => { if (active) setError(cause instanceof Error ? cause.message : "No pudimos armar el cruce."); });
+    return () => { active = false; };
+  }, []);
+  const count = (state: CrossingState) => data?.rows.filter(row => row.state === state).length ?? 0;
+  const shown = useMemo(() => (data?.rows ?? []).filter(row => (filter === "ALL" || row.state === filter) && (!query.trim() || fold([row.user, row.merchant, row.invoice, row.transactionId, row.budget].join(" ")).includes(fold(query)))), [data, filter, query]);
+  const pendingAmount = useMemo(() => (data?.rows ?? []).filter(row => row.state === "NOT_UPLOADED").reduce((sum, row) => sum + row.amount, 0), [data]);
+
+  return <main className="mendel-page">
+    <header className="mendel-header">
+      <Link className="mendel-back" href="/compras"><ArrowLeft size={17} /> Volver a compras</Link>
+      <div className="mendel-title-row"><div><p className="eyebrow">Compras · Mendel vs Intra</p><h1>Facturas pendientes de subir a Intra</h1>
+        <p className="mendel-subtitle">Cada gasto CIVIL y COMBUSTIBLE de Mendel desde el {data ? day(data.from) : "01/09/2026"}, cruzado por número de factura con lo que ya está en Intra.</p></div></div>
+    </header>
+    {error && <p className="mendel-message error" role="alert">{error}</p>}
+    {data && !data.intra.listing && !data.intra.usage && <p className="mendel-message error" role="alert">Todavía no se importó el Listado de transacciones de Intra. Sin eso todo figura como no subido.</p>}
+    <section className="mendel-metrics" aria-label="Resumen del cruce">
+      <button type="button" className={`mendel-metric-action ${filter === "NOT_UPLOADED" ? "selected" : ""}`} onClick={() => setFilter("NOT_UPLOADED")}><span>Falta subir a Intra</span><strong>{data ? count("NOT_UPLOADED") : "—"}</strong><small>{data ? money(pendingAmount, "ARS") : ""}</small></button>
+      <button type="button" className={`mendel-metric-action ${filter === "NO_INVOICE" ? "selected" : ""}`} onClick={() => setFilter("NO_INVOICE")}><span>Sin n° de factura en Mendel</span><strong>{data ? count("NO_INVOICE") : "—"}</strong><small>No se pueden cruzar todavía</small></button>
+      <button type="button" className={`mendel-metric-action ${filter === "UPLOADED" ? "selected" : ""}`} onClick={() => setFilter("UPLOADED")}><span>Ya subidas</span><strong>{data ? count("UPLOADED") : "—"}</strong><small>La factura figura en Intra</small></button>
+      <button type="button" className={`mendel-metric-action ${filter === "ALL" ? "selected" : ""}`} onClick={() => setFilter("ALL")}><span>Todas</span><strong>{data?.rows.length ?? "—"}</strong><small>CIVIL y COMBUSTIBLE</small></button>
+    </section>
+    <section className="mendel-table-card">
+      <div className="mendel-table-heading"><div><h2>{labels[filter as CrossingState] ?? "Todas las compras"}</h2><p>{data ? `${shown.length} compras` : "Cargando…"}{data?.intra.listing ? ` · listado de Intra del ${new Date(data.intra.listing.importedAt).toLocaleDateString("es-AR")}` : ""}</p></div>
+        <input type="search" placeholder="Buscar persona, comercio o factura" value={query} onChange={event => setQuery(event.target.value)} aria-label="Buscar" /></div>
+      <div className="mendel-table-wrap"><table><thead><tr><th>Fecha</th><th>Persona</th><th>Comercio</th><th>Presupuesto</th><th>N° factura</th><th>Importe</th><th>Intra</th></tr></thead><tbody>
+        {shown.map(row => <tr key={row.transactionId}><td>{day(row.date)}</td><td>{row.user ?? "—"}</td><td>{row.merchant ?? "—"}</td><td>{row.budget ?? "—"}</td><td>{row.invoice ?? "—"}</td><td>{money(row.amount, row.currency)}</td>
+          <td><strong>{labels[row.state]}</strong>{row.state === "UPLOADED" && <small style={{ display: "block" }}>{row.lines} renglones · {row.downloaded} descargados{row.rejected ? ` · ${row.rejected} rechazados` : ""}{row.products.length ? ` · ${row.products.join(", ")}` : ""}</small>}</td></tr>)}
+        {data && !shown.length && <tr><td colSpan={7}>Nada para mostrar con este filtro.</td></tr>}
+      </tbody></table></div>
+    </section>
+    <p className="mendel-footnote">El cruce es automático por número de factura (0004-00011178 y 00004-00011178 son la misma). Una factura cuenta como subida si aparece en el Listado de transacciones o en el export de Insumos de Intra. Se excluyen viáticos, flota, administración y gastos rechazados.</p>
+  </main>;
+}
