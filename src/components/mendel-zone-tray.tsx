@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { assignTrayPersonZone, decorateTrayRows, EMPTY_TRAY_FILTERS, filterTray, hasTraySignature, parseTrayCsv, parseZoneSheet, trayDate, traySourcePeriod, trayMessage, trayMoney, type TrayFilters, type TrayRow, type ZoneEntry } from "@/lib/mendel-bandeja";
+import { assignTrayPersonZone, decorateTrayRows, EMPTY_TRAY_FILTERS, filterTray, hasTraySignature, parseTrayCsv, parseTrayMatrix, parseZoneSheet, trayDate, traySourcePeriod, trayMessage, trayMoney, type TrayFilters, type TrayRow, type ZoneEntry } from "@/lib/mendel-bandeja";
 import { drawTrayPrint } from "@/lib/mendel-tray-print";
 import { mendelTrayWorkbook } from '@/lib/mendel-tray-xlsx';
 import styles from "./mendel-zone-tray.module.css";
@@ -85,9 +85,19 @@ export function MendelZoneTray({ admin = false }: { admin?: boolean }) {
     if (!file) return; setBusy(true); setError("");
     try {
       if (file.size > 15 * 1024 * 1024) throw new Error("El CSV supera 15 MB. Exportá un período más corto.");
-      const bytes = await file.arrayBuffer(); let text: string;
-      try { text = new TextDecoder("utf-8", { fatal: true }).decode(bytes); } catch { text = new TextDecoder("windows-1252").decode(bytes); }
-      const result = parseTrayCsv(text); replaceData(result.rows, `CSV local: ${file.name} (no se subió al servidor)`, result.notesAvailable, result.sourceFields);
+      const bytes = await file.arrayBuffer(); const head = new Uint8Array(bytes.slice(0, 2));
+      // Acepta el archivo aunque venga como Excel (firma "PK") o en UTF-16.
+      let result: ReturnType<typeof parseTrayCsv>;
+      if (head[0] === 0x50 && head[1] === 0x4b) {
+        const { readSheet } = await import("read-excel-file/browser");
+        result = parseTrayMatrix(await readSheet(file));
+      } else {
+        let text: string;
+        const utf16 = head[0] === 0xff && head[1] === 0xfe ? "utf-16le" : head[0] === 0xfe && head[1] === 0xff ? "utf-16be" : "";
+        if (utf16) text = new TextDecoder(utf16).decode(bytes);
+        else try { text = new TextDecoder("utf-8", { fatal: true }).decode(bytes); } catch { text = new TextDecoder("windows-1252").decode(bytes); }
+        result = parseTrayCsv(text);
+      } replaceData(result.rows, `CSV local: ${file.name} (no se subió al servidor)`, result.notesAvailable, result.sourceFields);
     } catch (e) { setError(`${e instanceof Error ? e.message : "No se pudo leer el CSV."} Se conservan los datos anteriores.`); } finally { setBusy(false); }
   }
   async function loadRegistry(force = false) {
@@ -175,7 +185,7 @@ export function MendelZoneTray({ admin = false }: { admin?: boolean }) {
 
   return <main className={styles.page}>
     <header className={styles.heading}><div><Link href="/compras">← Registro de compras</Link><p>FNET · Control Mendel</p><h1>Rendiciones por zona</h1><p>Comprobantes y consultas para coordinación, sin cambiar estados oficiales.</p></div><div className={styles.actions}>
-      {admin && <label className={styles.fileButton}>Cargar CSV<input aria-label="Cargar CSV de gastos" type="file" accept=".csv,.tsv" disabled={busy} onChange={event => { void loadCsv(event.currentTarget.files?.[0]); event.currentTarget.value = ""; }} /></label>}
+      {admin && <label className={styles.fileButton}>Cargar CSV<input aria-label="Cargar CSV de gastos" type="file" accept=".csv,.tsv,.xlsx" disabled={busy} onChange={event => { void loadCsv(event.currentTarget.files?.[0]); event.currentTarget.value = ""; }} /></label>}
       <button type="button" disabled={busy} onClick={() => void loadRegistry()}>Cargar control compartido</button>
       {admin && <label className={styles.fileButton}>Cargar planilla de zonas<input aria-label="Cargar planilla de zonas" type="file" accept=".xlsx" disabled={busy} onChange={event => { void loadDirectory(event.currentTarget.files?.[0]); event.currentTarget.value = ""; }} /></label>}
       {admin && csvMode && <button type="button" className={styles.primary} disabled={busy || !!importPlan.error || (!importPlan.updates.length && !importPlan.ready.length)} onClick={() => void importCsv()}>Guardar CSV en FNET</button>}

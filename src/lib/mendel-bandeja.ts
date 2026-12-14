@@ -100,6 +100,14 @@ export function trayDateKey(value: string): string {
 }
 export function trayDate(value: string): string { const day = trayDateKey(value); return day ? `${day.slice(8)}/${day.slice(5, 7)}/${day.slice(0, 4)}` : value || "Sin fecha"; }
 
+/** "No rindieron": no cuentan las compras que no se cobraron ni las que Mendel marca "No requiere". */
+export function owesRendition(row: Parameters<typeof renditionLabel>[0] & { paymentStatus?: string }): boolean {
+  if (renditionLabel(row) !== "No") return false;
+  if (row.receiptCheck?.choice === false || row.receiptCheck?.needsReview) return true;
+  if (/^(rechazad|rejected|expired|expirad|cancelad|canceled|cancelled|anulad|revers)/.test(normalizeTrayText(row.paymentStatus))) return false;
+  return mendelReceipt(row).kind !== "NOT_REQUIRED";
+}
+
 export function filterTray(rows: readonly TrayRow[], filters: TrayFilters): TrayRow[] {
   const query = normalizeTrayText(filters.query);
   return rows.filter(row => (!filters.discountsOnly || hasTrayDiscount(row))
@@ -107,7 +115,7 @@ export function filterTray(rows: readonly TrayRow[], filters: TrayFilters): Tray
     && (!query || normalizeTrayText([row.person, row.merchant, row.notes, row.approvalNotes, row.auditNotes, row.budget, row.transactionId].join(" ")).includes(query))
     && (!filters.zone || (filters.zone === "__UNASSIGNED__" ? !row.zone : row.zone === filters.zone))
     && (!filters.person || row.person === filters.person) && (!filters.budget || row.budget === filters.budget)
-    && (!filters.receipt || (filters.receipt === 'NO' ? renditionLabel(row) === 'No' : filters.receipt === 'SI' ? renditionLabel(row) === 'Sí' : filters.receipt === 'MANUAL_OK' ? mendelReceipt(row).kind === 'MANUAL_OK' : filters.receipt === 'PDF' ? !!row.documentName?.trim() : filters.receipt === 'REVIEW' ? mendelReceipt(row).kind === 'REVIEW' : row.receipt === filters.receipt))
+    && (!filters.receipt || (filters.receipt === 'NO' ? owesRendition(row) : filters.receipt === 'SI' ? renditionLabel(row) === 'Sí' : filters.receipt === 'MANUAL_OK' ? mendelReceipt(row).kind === 'MANUAL_OK' : filters.receipt === 'PDF' ? !!row.documentName?.trim() : filters.receipt === 'REVIEW' ? mendelReceipt(row).kind === 'REVIEW' : row.receipt === filters.receipt))
     && (!filters.from || (!!trayDateKey(row.date) && trayDateKey(row.date) >= filters.from))
     && (!filters.to || (!!trayDateKey(row.date) && trayDateKey(row.date) <= filters.to)))
     .sort((a, b) => trayDateKey(b.date).localeCompare(trayDateKey(a.date)) || a.key.localeCompare(b.key, "es", { numeric: true }));
@@ -148,16 +156,42 @@ export function parseTrayCsv(input: string) {
   const push = () => { line.push(field); if (line.some(value => value.trim())) matrix.push(line); line = []; field = ""; closed = false; if (matrix.length > 10001) throw new Error("El CSV supera 10.000 registros. Exportá un período más corto."); };
   for (let i = 0; i < source.length; i++) {
     const char = source[i];
-    if (quoted) { if (char === '"') { if (source[i + 1] === '"') { field += '"'; i++; } else { quoted = false; closed = true; } } else field += char; continue; }
+    if (quoted) {
+      if (char !== '"') { field += char; continue; }
+      if (source[i + 1] === '"') { field += '"'; i++; continue; }
+      // Una comilla suelta dentro de una nota (no escapada) es texto, no el cierre del campo.
+      let next = i + 1; while (source[next] === " " || (source[next] === "\t" && delimiter !== "\t")) next++;
+      if (next >= source.length || source[next] === delimiter || source[next] === "\n" || source[next] === "\r") { quoted = false; closed = true; } else field += char;
+      continue;
+    }
     if (char === delimiter) { line.push(field); field = ""; closed = false; continue; }
     if (char === "\n" || char === "\r") { if (char === "\r" && source[i + 1] === "\n") i++; push(); continue; }
-    if (closed) { if (char === " " || char === "\t") continue; throw new Error("Hay texto fuera de comillas. Revisá el CSV."); }
-    if (char === '"') { if (field) throw new Error("Comillas inválidas en el CSV."); quoted = true; } else field += char;
+    if (closed) continue;
+    if (char === '"' && !field.trim()) { field = ""; quoted = true; } else field += char;
   }
   if (quoted) throw new Error("El CSV termina con comillas sin cerrar.");
   if (field || line.length || closed) push();
-  const headers = matrix.shift(); if (!headers) throw new Error("El archivo está vacío.");
-  if (matrix.some(row => row.length !== headers.length)) throw new Error("Hay registros con distinta cantidad de columnas. No se cargó el archivo.");
+  return parseTrayMatrix(matrix);
+}
+
+/** Celdas de una planilla Excel a texto, con las fechas en el formato que usa la bandeja. */
+export function trayCellText(value: unknown): string {
+  if (value instanceof Date) return Number.isFinite(value.getTime()) ? value.toISOString().slice(0, 16).replace("T", " ") : "";
+  return value === null || value === undefined ? "" : String(value);
+}
+
+export function parseTrayMatrix(input: readonly unknown[][]) {
+  const matrix = input.map(row => row.map(trayCellText)).filter(row => row.some(value => value.trim()));
+  // Mendel a veces antepone títulos: los encabezados son la primera fila que nombra usuario y comercio.
+  const start = matrix.slice(0, 10).findIndex(row => { const names = row.map(normalizeTrayText); return names.some(n => n === "usuario" || n === "persona") && names.some(n => n === "comercio" || n === "merchant"); });
+  const headers = matrix[Math.max(start, 0)]; if (!headers) throw new Error("El archivo está vacío.");
+  matrix.splice(0, Math.max(start, 0) + 1);
+  if (matrix.length > 10000) throw new Error("El CSV supera 10.000 registros. Exportá un período más corto.");
+  // Se toleran separadores de más al final; cualquier otra diferencia es una fila mal armada.
+  for (const row of matrix) {
+    while (row.length > headers.length && !row[row.length - 1].trim()) row.pop();
+    if (row.length !== headers.length) throw new Error("Hay registros con distinta cantidad de columnas. No se cargó el archivo.");
+  }
   const normalized = headers.map(normalizeTrayText);
   const column = (names: string[], required = false) => {
     for (const name of names) { const indexes = normalized.map((value, i) => value === name ? i : -1).filter(i => i >= 0); if (indexes.length > 1) throw new Error(`Columna repetida: ${name}`); if (indexes.length) return indexes[0]; }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { assignTrayPersonZone, decorateTrayRows, EMPTY_TRAY_FILTERS, filterTray, hasTraySignature, parseTrayCsv, parseZoneSheet, resolveTrayZone, trayDateKey, trayMessage, trayMoney, validateTrayZone, type TrayRow, type ZoneEntry } from "./mendel-bandeja";
+import { assignTrayPersonZone, decorateTrayRows, EMPTY_TRAY_FILTERS, filterTray, hasTraySignature, parseTrayMatrix, parseTrayCsv, parseZoneSheet, resolveTrayZone, trayDateKey, trayMessage, trayMoney, validateTrayZone, type TrayRow, type ZoneEntry } from "./mendel-bandeja";
 
 const csv = 'Fecha;Zona;Usuario;Comercio;Total;Moneda;Presupuesto;Notas;Hay ticket\n13/10/2026;BAM;Persona A;Tienda;"25.000,50";ARS;VIATICOS;"Compra; detalle\nOK - revisión manual";NO\n12/10/2026;CA;Persona A;Otra tienda;2000;ARS;OTRO;Sin firma;Sí\n11/10/2026;LS;Persona B;Tienda;1000;ARS;VIATICOS;Otra nota;';
 const data = () => parseTrayCsv(csv).rows;
@@ -31,4 +31,20 @@ describe("Mendel zone workbench domain", () => {
   it("filters the whole dataset before pagination and exports the same rows", () => { const rows = [...data(),{...data()[0],key:'signed',notes:'Salto Eugenia'}]; const result = filterTray(rows,{...EMPTY_TRAY_FILTERS,zone:'BAM'}); expect(result).toHaveLength(1); const message=trayMessage(result,'BAM'); expect(message).toContain('Tienda'); expect(message).not.toContain('Salto Eugenia'); expect(message).not.toContain('Compra; detalle'); });
   it("can reveal signature rows without changing their official state", () => { const rows = [{...data()[0],notes:'Eugenia Salto',officialApproval:'Pendiente'}]; expect(filterTray(rows,EMPTY_TRAY_FILTERS)).toHaveLength(0); expect(filterTray(rows,{...EMPTY_TRAY_FILTERS,hideSigned:false})[0].officialApproval).toBe('Pendiente'); });
   it("unknown receipt is not missing; date, person and budget filters are exact", () => { expect(filterTray(data(),{...EMPTY_TRAY_FILTERS,receipt:'SIN_DATO'})).toHaveLength(1); expect(filterTray(data(),{...EMPTY_TRAY_FILTERS,person:'Persona A',budget:'OTRO',from:'2026-10-12',to:'2026-10-12'})).toHaveLength(1); });
+});
+
+describe("lectura tolerante y no rendidos", () => {
+  const head = "Fecha transaccion,Usuario,Comercio,Importe Total,Notas,Hay ticket,Estado transaccion,Estado comprobacion";
+  it("lee comillas sin escapar dentro de una nota y comas de más", () => {
+    const { rows } = parseTrayCsv(head + "\n2026/12/11,Ana,YPF,10,\"caño de 2\" para ST001\",SI,CONFIRMADA,FINALIZADA,,");
+    expect(rows[0].notes).toBe("caño de 2\" para ST001");
+  });
+  it("acepta filas de Excel con fechas y números", () => {
+    const { rows } = parseTrayMatrix([["Fecha transaccion", "Usuario", "Comercio", "Importe Total"], [new Date("2026-12-11T13:59:00Z"), "Ana", "YPF", 43600]]);
+    expect([rows[0].date, rows[0].amount]).toEqual(["2026-12-11 13:59", "43600"]);
+  });
+  it("no marca como no rendida una compra rechazada ni una que no requiere", () => {
+    const { rows } = parseTrayCsv(head + "\n2026/12/11,Ana,A,1,,NO,RECHAZADA,SIN COMPROBANTES\n2026/12/11,Ana,B,1,,NO,CONFIRMADA,NO REQUIERE\n2026/12/11,Ana,C,1,,NO,CONFIRMADA,SIN COMPROBANTES");
+    expect(filterTray(rows, { ...EMPTY_TRAY_FILTERS, receipt: "NO" }).map(r => r.merchant)).toEqual(["C"]);
+  });
 });
