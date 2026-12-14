@@ -7,6 +7,7 @@ import type { PurchaseDetails } from './mendel-purchase-details';
 import { MendelPurchaseControl } from './mendel-purchase-control';
 import { MendelIdentityReview } from './mendel-identity-review';
 import { ThemeToggle } from './theme-toggle';
+import { MendelDateRange } from './mendel-date-range';
 import './mendel-purchases-page.css';
 import type { MendelIntraState } from '@/lib/mendel-intra';
 
@@ -51,7 +52,7 @@ function ageDays(value: string) {
 export function MendelPurchases() {
   const [data, setData] = useState<ResponseData | null>(null);
   const [query, setQuery] = useState("");
-  const [month, setMonth] = useState("");
+  const [range, setRange] = useState({ from: "", to: "" });
   const [overdueOnly, setOverdueOnly] = useState(false);
   const [page, setPage] = useState(1);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -77,11 +78,8 @@ export function MendelPurchases() {
     try {
       const params = new URLSearchParams();
       if (query.trim()) params.set("q", query.trim());
-      if (month) {
-        const [year, monthNumber] = month.split("-").map(Number);
-        params.set("from", `${month}-01`);
-        params.set("to", `${month}-${String(new Date(year, monthNumber, 0).getDate()).padStart(2, "0")}`);
-      }
+      if (range.from) params.set("from", range.from);
+      if (range.to) params.set("to", range.to);
       if (overdueOnly) params.set("overdue", "true");
       params.set("page", String(page));
       const response = await fetch(`/api/mendel/transactions?${params}`, { cache: "no-store" });
@@ -90,17 +88,14 @@ export function MendelPurchases() {
     } catch (loadError) {
       setError(loadError instanceof Error ? loadError.message : "No pudimos cargar las compras.");
     }
-  }, [month, overdueOnly, page, query]);
+  }, [range, overdueOnly, page, query]);
 
   useEffect(() => {
     let cancelled = false;
     const params = new URLSearchParams();
     if (query.trim()) params.set("q", query.trim());
-    if (month) {
-      const [year, monthNumber] = month.split("-").map(Number);
-      params.set("from", `${month}-01`);
-      params.set("to", `${month}-${String(new Date(year, monthNumber, 0).getDate()).padStart(2, "0")}`);
-    }
+    if (range.from) params.set("from", range.from);
+    if (range.to) params.set("to", range.to);
     if (overdueOnly) params.set("overdue", "true");
     params.set("page", String(page));
     fetch(`/api/mendel/transactions?${params}`, { cache: "no-store" })
@@ -111,7 +106,7 @@ export function MendelPurchases() {
       .then((result) => { if (!cancelled) setData(result); })
       .catch((loadError: unknown) => { if (!cancelled) setError(loadError instanceof Error ? loadError.message : "No pudimos cargar las compras."); });
     return () => { cancelled = true; };
-  }, [month, overdueOnly, page, query]);
+  }, [range, overdueOnly, page, query]);
 
   async function upload(mode: "preview" | "commit") {
     if (!selectedFile) return;
@@ -176,7 +171,7 @@ export function MendelPurchases() {
     <MendelPurchaseControl importRevision={importRevision} />
 
     <section className="mendel-table-card">
-      <div className="mendel-table-heading"><div><h2>Transacciones</h2><p>{data ? `${data.total} resultados` : "Cargando…"}{data?.latestImport ? ` · última carga ${date(data.latestImport.importedAt)}` : ""}</p></div><div className="mendel-controls"><label className="mendel-search"><Search size={16} /><input aria-label="Buscar compras" placeholder="Persona, comercio o categoría" value={query} onChange={(event) => { setQuery(event.target.value); setPage(1); }} /></label><label className="mendel-month">Mes <input type="month" aria-label="Filtrar por mes" value={month} onChange={(event) => { setMonth(event.target.value); setPage(1); }} /></label></div></div>
+      <div className="mendel-table-heading"><div><h2>Transacciones</h2><p>{data ? `${data.total} resultados` : "Cargando…"}{data?.latestImport ? ` · última carga ${date(data.latestImport.importedAt)}` : ""}</p></div><div className="mendel-controls"><label className="mendel-search"><Search size={16} /><input aria-label="Buscar compras" placeholder="Persona, comercio o categoría" value={query} onChange={(event) => { setQuery(event.target.value); setPage(1); }} /></label><MendelDateRange from={range.from} to={range.to} onChange={next => { setRange(next); setPage(1); }} /></div></div>
       <div className="mendel-table-wrap"><table><thead><tr><th>Fecha</th><th>ID Mendel</th><th>Persona</th><th>Comercio</th><th>Detalle</th><th>Importe</th><th>Comprobante Mendel</th><th>Intraoperativa · control manual</th></tr></thead><tbody>{data?.items.map((item) => { const missing = missingReceipt(item); const days = missing ? ageDays(item.transactionDate) : 0; return <tr key={item.transactionId}><td>{date(item.transactionDate)}</td><td>{item.details.fullId ?? `${item.transactionId} (abreviado)`}</td><td>{item.userName ?? "Sin persona"}</td><td>{item.merchant ?? "Sin comercio"}</td><td><strong>{item.transactionCategory ?? item.transactionType ?? "—"}</strong><small>{item.budget ?? ""}</small><small>{item.details.sourceDescription ?? ""}</small><small><strong>Comentario de Mendel:</strong> {item.sourceComment || "Sin comentario"}</small></td><td>{money(item.totalAmount, item.currency)}</td><td><span className={`mendel-badge ${missing ? "needs" : item.hasReceipt ? "good" : "needs"}`}>{missing && days > 30 ? `Falta · ${days} d` : item.hasReceipt ? "Declarado" : item.hasReceipt === false ? "Falta" : "Revisar"}</span><small>{item.receiptStatus ?? ""}</small></td><td>{item.intra?<span>Cargada: {item.intra.uploaded === null ? "Sin confirmar" : item.intra.uploaded ? "Sí" : "No"} · Descargada: {item.intra.downloaded === null ? "Sin confirmar" : item.intra.downloaded ? "Sí" : "No"}</span>:<span className="mendel-badge pending">Control no disponible</span>}</td></tr>; })}</tbody></table>{data?.items.length === 0 && <div className="mendel-empty">No hay transacciones. Importá un CSV de Mendel para comenzar.</div>}</div>
       {data && data.total > 50 && <div className="mendel-pagination"><button className="button secondary" disabled={page <= 1} onClick={() => setPage((current) => current - 1)}>Anterior</button><span>Página {page} de {Math.ceil(data.total / 50)}</span><button className="button secondary" disabled={page >= Math.ceil(data.total / 50)} onClick={() => setPage((current) => current + 1)}>Siguiente</button></div>}
     </section>

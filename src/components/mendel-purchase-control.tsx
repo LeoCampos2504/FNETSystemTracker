@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { ArrowLeftRight } from 'lucide-react';
 import { MendelPurchaseRow, type PurchaseRow } from './mendel-purchase-row';
+import { MendelDateRange } from './mendel-date-range';
 import s from './mendel-purchase-control.module.css';
 
 type Data = { items: PurchaseRow[]; page: number; options: { zones: string[]; budgets: string[]; categories: string[]; transactionStatuses: string[] }; summary: { total: number; loaded: number; pendingLoad: number; downloaded: number; pendingDownload: number; unconfirmedLoad: number; unconfirmedDownload: number; mismatch: number } };
@@ -15,8 +16,7 @@ function PurchaseFilters({ filters, options, onChange }: { filters: Filters; opt
     <label>Zona <select value={filters.zone} onChange={e => onChange('zone', e.target.value)}><option value="">Todas</option><option value="__sin_zona__">Sin zona</option>{options?.zones.map(v => <option key={v}>{v}</option>)}</select></label>
     <label>Presupuesto <select value={filters.budget} onChange={e => onChange('budget', e.target.value)}><option value="">Todos</option>{options?.budgets.map(v => <option key={v}>{v}</option>)}</select></label>
     <label>Categoría <select value={filters.category} onChange={e => onChange('category', e.target.value)}><option value="">Todas</option>{options?.categories.map(v => <option key={v}>{v}</option>)}</select></label>
-    <label>Desde <input type="date" value={filters.from} onChange={e => onChange('from', e.target.value)} /></label>
-    <label>Hasta <input type="date" value={filters.to} onChange={e => onChange('to', e.target.value)} /></label>
+    <MendelDateRange from={filters.from} to={filters.to} onChange={range => { onChange('from', range.from); onChange('to', range.to); }} />
     <label>Proveedor <input value={filters.merchant} onChange={e => onChange('merchant', e.target.value)} /></label>
     <label>Factura <input value={filters.invoice} onChange={e => onChange('invoice', e.target.value)} /></label>
     <label>ID transacción <input value={filters.id} onChange={e => onChange('id', e.target.value)} /></label>
