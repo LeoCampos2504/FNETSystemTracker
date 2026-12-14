@@ -97,16 +97,16 @@ export function crossMendelWithIntra(purchases: CrossingPurchase[], listing: Int
       const found = key ? byInvoice.get(key) ?? [] : [];
       const empty = { lines: 0, downloaded: 0, products: [] as string[], rejected: 0 };
       if (!found.length) {
-        // What was marked by hand in the purchase control always wins over the automatic guess.
-        if (purchase.manualUploaded === true) return { ...purchase, ...empty, state: 'UPLOADED', source: 'MANUAL_UPLOADED', reason: 'Marcada a mano como subida' };
-        if (observationSaysIncluded(purchase.observation)) return { ...purchase, ...empty, state: 'INCLUDED', source: 'OBSERVATION', reason: 'Tu observación dice que es incluido' };
-        if (purchase.requiresIntra === false) return { ...purchase, ...empty, state: 'INCLUDED', source: 'MANUAL_NOT_REQUIRED', reason: 'Marcado a mano: no se carga en Intra' };
+        // The Intra invoice list is one more automatic source: what was marked by hand still wins over it.
         const { matches, ambiguous } = matchInvoice(purchase.invoice);
-        if (matches.length) {
-          const [{ invoice, approximate }] = matches;
-          const intraInvoice = { invoice: invoice.invoice, region: invoice.region, zone: invoice.zone, subZone: invoice.subZone, analystStatus: invoice.analystStatus, analystComment: invoice.analystComment, contractorComment: invoice.contractorComment, approximate };
-          return { ...purchase, ...empty, state: 'UPLOADED', source: approximate ? 'INVOICE_LIST_APPROX' : 'INVOICE_LIST', reason: approximate ? `Coincidencia aproximada con ${invoice.invoice} de Intra: revisar` : null, intraInvoice };
-        }
+        const first = matches[0] ?? null;
+        const match = first ? { invoice: first.invoice.invoice, region: first.invoice.region, zone: first.invoice.zone, subZone: first.invoice.subZone, analystStatus: first.invoice.analystStatus, analystComment: first.invoice.analystComment, contractorComment: first.invoice.contractorComment, approximate: first.approximate } : null;
+        const manual = { ...empty, intraInvoice: match };
+        // What was marked by hand in the purchase control always wins over the automatic guess.
+        if (purchase.manualUploaded === true) return { ...purchase, ...manual, state: 'UPLOADED', source: 'MANUAL_UPLOADED', reason: 'Marcada a mano como subida' };
+        if (observationSaysIncluded(purchase.observation)) return { ...purchase, ...manual, state: 'INCLUDED', source: 'OBSERVATION', reason: 'Tu observación dice que es incluido' };
+        if (purchase.requiresIntra === false) return { ...purchase, ...manual, state: 'INCLUDED', source: 'MANUAL_NOT_REQUIRED', reason: 'Marcado a mano: no se carga en Intra' };
+        if (match) return { ...purchase, ...empty, state: 'UPLOADED', source: match.approximate ? 'INVOICE_LIST_APPROX' : 'INVOICE_LIST', reason: match.approximate ? `Coincidencia aproximada con ${match.invoice} de Intra: revisar` : null, intraInvoice: match };
         const guess = purchase.requiresIntra === true || purchase.manualUploaded === false ? null : includedSupplyReason([purchase.comment, purchase.description].join(' '));
         if (guess) return { ...purchase, ...empty, state: 'INCLUDED', source: 'KEYWORDS', reason: 'Insumo incluido detectado: ' + guess };
         return { ...purchase, ...empty, state: key ? 'NOT_UPLOADED' : 'NO_INVOICE', source: 'NONE', reason: ambiguous.length ? 'Podría ser ' + [...new Set(ambiguous.map(item => item.invoice))].join(' o ') + ' de Intra: confirmar' : null };
