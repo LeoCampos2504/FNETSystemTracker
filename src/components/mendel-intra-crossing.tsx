@@ -60,6 +60,6 @@ export function MendelIntraCrossing() {
         {data && !shown.length && <tr><td colSpan={8}>Nada para mostrar con este filtro.</td></tr>}
       </tbody></table></div>
     </section>
-    <p className="mendel-footnote">El cruce es automático por número de factura (0004-00011178 y 00004-00011178 son la misma). Una factura cuenta como subida si aparece en el Listado de transacciones o en el export de Insumos de Intra. Los «insumos incluidos» (bulonería, lijas, siliconas, etc., según el listado de FNET) no se suben a Intra: se detectan por el comentario y la descripción de Mendel, o por la marca manual «Debe cargarse en Intra». Es una detección por palabras, revisá las que figuren como incluidas. Se excluyen viáticos, flota, administración y gastos rechazados.</p>
+    <p className="mendel-footnote">El cruce es automático por número de factura (0004-00011178 y 00004-00011178 son la misma). Una factura cuenta como subida si aparece en el Listado de transacciones o en el export de Insumos de Intra. Los «insumos incluidos» (bulonería, lijas, siliconas, etc., según el listado de FNET) no se suben a Intra: se detectan por el comentario y la descripción de Mendel, o por la marca manual «Debe cargarse en Intra». Es una detección por palabras, revisá las que figuren como incluidas. Quedan fuera del cruce viáticos, flota, administración, almuerzos y comidas, todo lo que diga Toyota y los gastos rechazados. Si una compra mezcla un insumo incluido con un producto que sí se carga, se sube igual.</p>
   </main>;
 }

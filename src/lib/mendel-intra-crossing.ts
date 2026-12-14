@@ -10,6 +10,18 @@ export const inCrossingScope = (budget: string | null | undefined) => {
   return name.startsWith('civil') || name === 'combustible';
 };
 
+const mealPattern = /\b(almuerzos?|cenas?|comidas?|desayunos?|meriendas?|viandas?|refrigerios?|menu|viaticos?)\b/;
+const toyotaPattern = /\btoyota\b/;
+/** Why a Mendel purchase is outside the Intra cross-check (null when it belongs in it). */
+export function outOfScopeReason(purchase: Pick<CrossingPurchase, 'budget' | 'comment' | 'description' | 'merchant' | 'status'>) {
+  if (/rechaz/i.test(purchase.status ?? '')) return null; // rejected purchases are dropped, not reported
+  if (!inCrossingScope(purchase.budget)) return purchase.budget || 'Sin presupuesto';
+  const text = fold([purchase.comment, purchase.description, purchase.merchant].join(' '));
+  if (toyotaPattern.test(text)) return 'Toyota';
+  if (mealPattern.test(text)) return 'Almuerzos y comidas';
+  return null;
+}
+
 export type CrossingPurchase = {
   transactionId: string; date: string; user: string | null; merchant: string | null;
   amount: number; currency: string; budget: string | null; invoice: string | null; status: string | null;
@@ -51,7 +63,7 @@ export function crossMendelWithIntra(purchases: CrossingPurchase[], listing: Int
     byInvoice.set(key, group);
   }
   return purchases
-    .filter(purchase => purchase.date >= crossingFrom && inCrossingScope(purchase.budget) && !/rechaz/i.test(purchase.status ?? ''))
+    .filter(purchase => purchase.date >= crossingFrom && !/rechaz/i.test(purchase.status ?? '') && outOfScopeReason(purchase) === null)
     .map((purchase): CrossingRow => {
       const key = invoiceNumberKey(purchase.invoice);
       const found = key ? byInvoice.get(key) ?? [] : [];

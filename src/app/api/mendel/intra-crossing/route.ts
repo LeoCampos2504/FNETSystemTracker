@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import type { IntraTransactionReport } from '@/contracts/intra-transactions';
-import { crossMendelWithIntra, crossingFrom, inCrossingScope, type CrossingPurchase } from '@/lib/mendel-intra-crossing';
+import { crossMendelWithIntra, crossingFrom, outOfScopeReason, type CrossingPurchase } from '@/lib/mendel-intra-crossing';
 import { operationalDateKey } from '@/lib/operational-timezone';
 import { getPrismaClient } from '@/server/prisma';
 import { requireAdminSession } from '@/server/services/auth-sessions';
@@ -29,8 +29,8 @@ export async function GET() {
     }));
     const excluded = new Map<string, number>();
     for (const item of items) {
-      if (inCrossingScope(item.budget) || /rechaz/i.test(item.status ?? '')) continue;
-      const name = item.budget || 'Sin presupuesto';
+      const name = outOfScopeReason(item);
+      if (!name) continue;
       excluded.set(name, (excluded.get(name) ?? 0) + 1);
     }
     return NextResponse.json({
