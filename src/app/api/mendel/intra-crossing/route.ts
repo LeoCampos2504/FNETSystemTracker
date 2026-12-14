@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import type { IntraTransactionReport } from '@/contracts/intra-transactions';
-import { crossMendelWithIntra, crossingFrom, type CrossingPurchase } from '@/lib/mendel-intra-crossing';
+import { crossMendelWithIntra, crossingFrom, inCrossingScope, type CrossingPurchase } from '@/lib/mendel-intra-crossing';
 import { operationalDateKey } from '@/lib/operational-timezone';
 import { getPrismaClient } from '@/server/prisma';
 import { requireAdminSession } from '@/server/services/auth-sessions';
@@ -27,7 +27,14 @@ export async function GET() {
       transactionId: row.id, date: operationalDateKey(row.date), user: row.user, merchant: row.merchant,
       amount: Number(row.amount), currency: row.currency, budget: row.budget, invoice: row.invoice, status: row.status, comment: row.comment,
     }));
+    const excluded = new Map<string, number>();
+    for (const item of items) {
+      if (inCrossingScope(item.budget) || /rechaz/i.test(item.status ?? '')) continue;
+      const name = item.budget || 'Sin presupuesto';
+      excluded.set(name, (excluded.get(name) ?? 0) + 1);
+    }
     return NextResponse.json({
+      excluded: [...excluded].map(([budget, count]) => ({ budget, count })).sort((a, b) => b.count - a.count),
       rows: crossMendelWithIntra(items, latestReport?.detail.rows ?? [], usage?.rows ?? []), from: crossingFrom,
       intra: { listing: latestReport?.detail ? { fileName: latestReport.detail.fileName, importedAt: latestReport.detail.importedAt } : null, usage: usage ? { fileName: usage.fileName, importedAt: usage.importedAt } : null },
     }, { headers: { 'Cache-Control': 'private, no-store' } });

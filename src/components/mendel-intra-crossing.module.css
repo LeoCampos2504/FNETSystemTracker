@@ -1,0 +1,16 @@
+.wrap { max-width: 100%; overflow-x: auto; }
+.table { width: 100%; min-width: 1040px; table-layout: fixed; border-collapse: collapse; font-size: 12px; color: var(--ink); }
+.table th { position: sticky; top: 0; padding: 8px 10px; border-bottom: 1px solid var(--line); background: var(--surface-soft); color: var(--muted); font-size: 11px; font-weight: 700; text-align: left; white-space: nowrap; }
+.table td { height: auto; min-height: 0; padding: 7px 10px; border-bottom: 1px solid var(--line); background: transparent; vertical-align: middle; line-height: 1.35; overflow-wrap: anywhere; }
+.table tr.not td:first-child { box-shadow: inset 3px 0 0 var(--red); }
+.table tr.none td:first-child { box-shadow: inset 3px 0 0 #d9a441; }
+.table tr.ok td:first-child { box-shadow: inset 3px 0 0 var(--green); }
+.badge { display: inline-block; padding: 3px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; white-space: nowrap; }
+.not .badge { background: color-mix(in srgb, var(--red) 12%, var(--surface)); color: var(--red); }
+.none .badge { background: #fbf1da; color: #8a5d00; }
+.ok .badge { background: var(--green-tint); color: var(--green); }
+.detail { display: block; margin-top: 3px; color: var(--muted); font-size: 11px; }
+.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.comment { color: var(--muted); }
+.out { margin: 0 0 12px; padding: 10px 14px; border: 1px dashed var(--line); border-radius: 10px; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.out strong { color: var(--ink); }
