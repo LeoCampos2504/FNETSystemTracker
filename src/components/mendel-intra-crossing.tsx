@@ -6,10 +6,12 @@ import { ArrowLeft } from "lucide-react";
 import type { CrossingRow, CrossingState } from "@/lib/mendel-intra-crossing";
 import { fold } from "@/lib/filters";
 import "./mendel-purchases-page.css";
+import x from "./mendel-intra-crossing.module.css";
 
-type Data = { rows: CrossingRow[]; from: string; intra: { listing: { fileName: string; importedAt: string } | null; usage: { fileName: string; importedAt: string } | null } };
+type Data = { excluded: { budget: string; count: number }[]; rows: CrossingRow[]; from: string; intra: { listing: { fileName: string; importedAt: string } | null; usage: { fileName: string; importedAt: string } | null } };
 type Filter = CrossingState | "ALL";
-const labels: Record<CrossingState, string> = { NOT_UPLOADED: "Falta subir a Intra", NO_INVOICE: "Sin n° de factura en Mendel", UPLOADED: "Ya subida" };
+const labels: Record<CrossingState, string> = { NOT_UPLOADED: "Falta subir a Intra", NO_INVOICE: "Sin n° de factura en Mendel", UPLOADED: "Ya subida", INCLUDED: "Insumo incluido · no se sube" };
+const tone: Record<CrossingState, string> = { NOT_UPLOADED: x.not, NO_INVOICE: x.none, UPLOADED: x.ok, INCLUDED: x.inc };
 const money = (value: number, currency: string) => new Intl.NumberFormat("es-AR", { style: "currency", currency: currency || "ARS" }).format(value);
 const day = (value: string) => value.split("-").reverse().join("/");
 
@@ -41,18 +43,23 @@ export function MendelIntraCrossing() {
     <section className="mendel-metrics" aria-label="Resumen del cruce">
       <button type="button" className={`mendel-metric-action ${filter === "NOT_UPLOADED" ? "selected" : ""}`} onClick={() => setFilter("NOT_UPLOADED")}><span>Falta subir a Intra</span><strong>{data ? count("NOT_UPLOADED") : "—"}</strong><small>{data ? money(pendingAmount, "ARS") : ""}</small></button>
       <button type="button" className={`mendel-metric-action ${filter === "NO_INVOICE" ? "selected" : ""}`} onClick={() => setFilter("NO_INVOICE")}><span>Sin n° de factura en Mendel</span><strong>{data ? count("NO_INVOICE") : "—"}</strong><small>No se pueden cruzar todavía</small></button>
+      <button type="button" className={`mendel-metric-action ${filter === "INCLUDED" ? "selected" : ""}`} onClick={() => setFilter("INCLUDED")}><span>Insumos incluidos</span><strong>{data ? count("INCLUDED") : "—"}</strong><small>No se suben a Intra</small></button>
       <button type="button" className={`mendel-metric-action ${filter === "UPLOADED" ? "selected" : ""}`} onClick={() => setFilter("UPLOADED")}><span>Ya subidas</span><strong>{data ? count("UPLOADED") : "—"}</strong><small>La factura figura en Intra</small></button>
       <button type="button" className={`mendel-metric-action ${filter === "ALL" ? "selected" : ""}`} onClick={() => setFilter("ALL")}><span>Todas</span><strong>{data?.rows.length ?? "—"}</strong><small>CIVIL y COMBUSTIBLE</small></button>
     </section>
+    {data && data.excluded.length > 0 && <p className={x.out}><strong>Fuera del cruce (no se suben a Intra): {data.excluded.reduce((sum, item) => sum + item.count, 0)} gastos.</strong> {data.excluded.map(item => `${item.budget} ${item.count}`).join(" · ")}.</p>}
     <section className="mendel-table-card">
       <div className="mendel-table-heading"><div><h2>{labels[filter as CrossingState] ?? "Todas las compras"}</h2><p>{data ? `${shown.length} compras` : "Cargando…"}{data?.intra.listing ? ` · listado de Intra del ${new Date(data.intra.listing.importedAt).toLocaleDateString("es-AR")}` : ""}</p></div>
         <input type="search" placeholder="Buscar persona, comercio, factura o comentario" value={query} onChange={event => setQuery(event.target.value)} aria-label="Buscar" /></div>
-      <div className="mendel-table-wrap"><table><thead><tr><th>Fecha</th><th>Persona</th><th>Comercio</th><th>Presupuesto</th><th>N° factura</th><th>Importe</th><th>Comentario de Mendel</th><th>Intra</th></tr></thead><tbody>
-        {shown.map(row => <tr key={row.transactionId}><td>{day(row.date)}</td><td>{row.user ?? "—"}</td><td>{row.merchant ?? "—"}</td><td>{row.budget ?? "—"}</td><td>{row.invoice ?? "—"}</td><td>{money(row.amount, row.currency)}</td><td>{row.comment || "Sin comentario"}</td>
-          <td><strong>{labels[row.state]}</strong>{row.state === "UPLOADED" && <small style={{ display: "block" }}>{row.lines} renglones · {row.downloaded} descargados{row.rejected ? ` · ${row.rejected} rechazados` : ""}{row.products.length ? ` · ${row.products.join(", ")}` : ""}</small>}</td></tr>)}
+      <div className={x.wrap}><table className={x.table}>
+        <colgroup><col style={{ width: 170 }} /><col style={{ width: 82 }} /><col style={{ width: 150 }} /><col style={{ width: 170 }} /><col style={{ width: 100 }} /><col style={{ width: 120 }} /><col style={{ width: 110 }} /><col /></colgroup>
+        <thead><tr><th>Estado en Intra</th><th>Fecha</th><th>Persona</th><th>Comercio</th><th>Presupuesto</th><th>N° factura</th><th className={x.num}>Importe</th><th>Comentario de Mendel</th></tr></thead><tbody>
+        {shown.map(row => <tr key={row.transactionId} className={tone[row.state]}>
+          <td><span className={x.badge}>{labels[row.state]}</span>{row.reason && <span className={x.detail}>{row.reason}</span>}{row.state === "UPLOADED" && <span className={x.detail}>{row.lines} renglones · {row.downloaded} descargados{row.rejected ? ` · ${row.rejected} rechazados` : ""}</span>}</td>
+          <td>{day(row.date)}</td><td>{row.user ?? "—"}</td><td>{row.merchant ?? "—"}</td><td>{row.budget ?? "—"}</td><td>{row.invoice ?? "—"}</td><td className={x.num}>{money(row.amount, row.currency)}</td><td className={x.comment}>{row.comment || "Sin comentario"}</td></tr>)}
         {data && !shown.length && <tr><td colSpan={8}>Nada para mostrar con este filtro.</td></tr>}
       </tbody></table></div>
     </section>
-    <p className="mendel-footnote">El cruce es automático por número de factura (0004-00011178 y 00004-00011178 son la misma). Una factura cuenta como subida si aparece en el Listado de transacciones o en el export de Insumos de Intra. Se excluyen viáticos, flota, administración y gastos rechazados.</p>
+    <p className="mendel-footnote">El cruce es automático por número de factura (0004-00011178 y 00004-00011178 son la misma). Una factura cuenta como subida si aparece en el Listado de transacciones o en el export de Insumos de Intra. Los «insumos incluidos» (bulonería, lijas, siliconas, etc., según el listado de FNET) no se suben a Intra: se detectan por el comentario y la descripción de Mendel, o por la marca manual «Debe cargarse en Intra». Es una detección por palabras, revisá las que figuren como incluidas. Quedan fuera del cruce viáticos, flota, administración, almuerzos y comidas, todo lo que diga Toyota y los gastos rechazados. Si una compra mezcla un insumo incluido con un producto que sí se carga, se sube igual.</p>
   </main>;
 }

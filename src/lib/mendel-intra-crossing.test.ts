@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { IntraTransaction } from '@/contracts/intra-transactions';
-import { crossMendelWithIntra, inCrossingScope, type CrossingPurchase } from './mendel-intra-crossing';
+import { crossMendelWithIntra, inCrossingScope, outOfScopeReason, type CrossingPurchase } from './mendel-intra-crossing';
 
 const purchase = (over: Partial<CrossingPurchase>): CrossingPurchase => ({ transactionId: 'T', date: '2026-10-05', user: 'Ana', merchant: 'YPF', amount: 100, currency: 'ARS', budget: 'CIVIL - NOA', invoice: '00351-00000352', status: 'CONFIRMADA', ...over });
 const line = (over: Partial<IntraTransaction>): IntraTransaction => ({ row: 1, date: '2026-10-06', invoice: '0351-00000352', product: 'Gasoil Estandar', scope: '', operation: '', site: '', cell: '', link: null, billed: 10, used: 1, adjustment: 0, status: 'Descargado', downloaded: true, duplicate: false, fuel: true, ...over });
@@ -21,5 +21,36 @@ describe('crossMendelWithIntra', () => {
     ], []);
     expect(rows.map(row => row.transactionId)).toEqual(['fuel']);
     expect(inCrossingScope('FLOTA VEHICULOS')).toBe(false);
+  });
+});
+
+describe('insumos incluidos', () => {
+  it('treats a purchase of included supplies as not loaded to Intra', () => {
+    const [row] = crossMendelWithIntra([purchase({ invoice: '0001-00000009', comment: 'Compra de bulones y tuercas para ST00201' })], []);
+    expect(row).toMatchObject({ state: 'INCLUDED', reason: 'Insumo incluido detectado: Bulones' });
+  });
+  it('keeps it pending when the text also names a product that is loaded to Intra', () => {
+    const [row] = crossMendelWithIntra([purchase({ invoice: '0001-00000009', comment: 'Bulones y Bomba de agua' })], []);
+    expect(row.state).toBe('NOT_UPLOADED');
+  });
+  it('lets the manual "Debe cargarse en Intra" decide', () => {
+    const rows = crossMendelWithIntra([
+      purchase({ transactionId: 'no', invoice: '0001-00000009', requiresIntra: false }),
+      purchase({ transactionId: 'si', invoice: '0001-00000010', comment: 'tornillos', requiresIntra: true }),
+    ], []);
+    expect(rows.map(row => [row.transactionId, row.state]).sort()).toEqual([['no', 'INCLUDED'], ['si', 'NOT_UPLOADED']]);
+  });
+});
+
+describe('fuera del cruce por texto', () => {
+  it('leaves lunches and anything that says Toyota out of the cross-check', () => {
+    const rows = crossMendelWithIntra([
+      purchase({ transactionId: 'almuerzo', invoice: '0001-00000009', comment: 'Almuerzo cuadrilla' }),
+      purchase({ transactionId: 'toyota', invoice: '0001-00000010', comment: 'Filtro para Toyota Hilux' }),
+      purchase({ transactionId: 'ok', invoice: '0001-00000011', comment: 'Filtro de aire grupo' }),
+    ], []);
+    expect(rows.map(row => row.transactionId)).toEqual(['ok']);
+    expect(outOfScopeReason(purchase({ comment: 'compra toyota' }))).toBe('Toyota');
+    expect(outOfScopeReason(purchase({ comment: 'Almuerzo' }))).toBe('Almuerzos y comidas');
   });
 });
