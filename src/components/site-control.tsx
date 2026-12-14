@@ -13,6 +13,7 @@ import { IntraTransactionControl, useIntraTransactions } from './intra-transacti
 import { FuelDischargeDetail, FuelInvoiceStock, type FuelIntra } from './fuel-discharge-panel';
 import { BasFuelExport } from "./bas-fuel-export";
 import { fuelDischarge } from '@/lib/fuel-discharge';
+import { loadsMissingDate } from '@/lib/fuel-date-recovery';
 
 type Tab = "summary" | "service" | "air" | "fuel";
 const tabs: { key: Tab; label: string }[] = [
@@ -67,6 +68,9 @@ export function SiteControlView() {
   const [data, setData] = useState<SiteControl | null>(null), [error, setError] = useState(""), [loading, setLoading] = useState(true), [revision, setRevision] = useState(0);
   const [savingId,setSavingId]=useState(""),[saveError,setSaveError]=useState("");
   const reviewLock=useRef(false);
+  const stopBatch=useRef(false);
+  const [batch,setBatch]=useState<{done:number;total:number;ok:number;failed:{code:string;message:string}[];running:boolean}|null>(null);
+  useEffect(()=>()=>{stopBatch.current=true;},[]);
   const toggleFuel=async(row:SiteFuelLoad, control?: "download")=>{
     const review = control ? row.downloadReview : row.review;
     if(reviewLock.current||!review)return;
@@ -85,6 +89,22 @@ export function SiteControlView() {
       setRevision(v => v + 1);
     }catch(e){setSaveError(e instanceof Error?e.message:"No se pudo guardar el control.");}
     finally{setSavingId("");reviewLock.current=false;}
+  };
+  /** Recovers, one by one, the date of every load that still has none (the same call as each row's button). */
+  const recoverMissingDates = async (queue: SiteFuelLoad[]) => {
+    if (reviewLock.current || !queue.length) return;
+    reviewLock.current = true; stopBatch.current = false; setSaveError("");
+    let ok = 0; const failed: { code: string; message: string }[] = [];
+    setBatch({ done: 0, total: queue.length, ok, failed, running: true });
+    for (const [index, load] of queue.entries()) {
+      if (stopBatch.current) break;
+      try { await opCall<{ date: string }>("/api/operations/fuel-form-date", { id: load.id }); ok++; }
+      catch (cause) { failed.push({ code: load.formCode, message: cause instanceof Error ? cause.message : "No se pudo recuperar la fecha." }); }
+      setBatch({ done: index + 1, total: queue.length, ok, failed: [...failed], running: true });
+    }
+    setBatch(previous => previous && { ...previous, running: false });
+    setRevision(value => value + 1);
+    reviewLock.current = false;
   };
   const recoverFuelDate = async (load: SiteFuelLoad) => {
     if (reviewLock.current) return;
@@ -116,6 +136,7 @@ export function SiteControlView() {
   const empty = zoneSites.filter((r) => !hasData(r)).length;
   const sites = useMemo(() => withoutData || picked.length ? zoneSites : zoneSites.filter(hasData), [zoneSites, withoutData, picked]);
   const [includeUndated, setIncludeUndated] = useState(true);
+  const missingDates = useMemo(() => loadsMissingDate((data?.fuel ?? []).filter((f) => siteOk(f.siteCode, f.siteName, f.project))), [data, chosen, picked, term]); // eslint-disable-line react-hooks/exhaustive-deps
   const fuel = useMemo(() => (data?.fuel ?? []).filter((f) => siteOk(f.siteCode, f.siteName, f.project) && (f.date ? fuelInDateRange(f.date, range) : includeUndated)), [data, chosen, picked, term, range, includeUndated]); // eslint-disable-line react-hooks/exhaustive-deps
   const services = useMemo(() => (data?.services ?? []).filter((r) => siteOk(r.siteCode, r.siteName, r.project) && inDateRange(r.date, range)), [data, chosen, picked, term, range]); // eslint-disable-line react-hooks/exhaustive-deps
   const allSites = data?.sites ?? [];
@@ -163,6 +184,12 @@ export function SiteControlView() {
             `${Object.keys(intra.data.links).length} movimientos vinculados a una carga · ${Object.keys(intra.data.formEvidence ?? {}).length} con factura encontrada en el FO y carga por revisar · ${intra.data.report.rows.length} movimientos de combustible en el listado`}</p>
         </>}
         {fuel.some(f=>f.possibleDuplicate)&&<p className={s.note} role="status">Hay cargas que pueden estar repetidas: distintas evidencias en un mismo formulario, o la misma carga (sitio, litros y horómetro) informada en otro formulario. Se conservan para revisión; el total puede incluir duplicados. Revisalas antes de marcar OK.</p>}
+        {zones.data?.admin && (missingDates.length > 0 || batch) && <div className={s.note} role="status" aria-live="polite">
+          {missingDates.length > 0 && <>{missingDates.length} formularios sin fecha en este filtro (sin importar el rango de fechas). <button type="button" className={c.inlineButton} disabled={!!batch?.running || !!savingId} onClick={() => void recoverMissingDates(missingDates)}>Recuperar fechas faltantes</button></>}
+          {batch?.running && <> · <button type="button" className={c.inlineButton} onClick={() => { stopBatch.current = true; }}>Cancelar</button></>}
+          {batch && <><br />{batch.running ? "Consultando Sytex" : "Terminó"}: {batch.done} de {batch.total} · {batch.ok} recuperadas · {batch.failed.length} sin recuperar.
+            {!batch.running && batch.failed.length > 0 && <details><summary>Ver las que no se pudieron recuperar</summary><ul>{batch.failed.map(item => <li key={item.code}>{item.code}: {item.message}</li>)}</ul></details>}</>}
+        </div>}
         <FuelLoads rows={fuel} onOpen={setOpen} onToggle={toggleFuel} onRecoverDate={zones.data?.admin ? recoverFuelDate : undefined} savingId={savingId} intra={zones.data?.admin ? intra : undefined} />
         {zones.data?.admin && data && <><FuelInvoiceStock intra={intra} zones={selectedZones(chosen.places)}/><IntraStockControl fuelRevision={data.fuel} /></>}
       </>}
