@@ -1,7 +1,7 @@
 import type { IntraTransaction, IntraUsage } from '@/contracts/intra-transactions';
 import { fold } from './filters';
 import { invoiceNumberKey } from './intra-transactions';
-import { includedSupplyTerms, intraLoadedProducts } from './intra-supply-catalog';
+import { includedSupplyTerms, intraLoadedProducts, loadedProductHints } from './intra-supply-catalog';
 
 /** Only these Mendel budgets are loaded to Intra: every CIVIL zone and COMBUSTIBLE. */
 export const crossingFrom = '2026-09-01';
@@ -42,14 +42,25 @@ export type CrossingRow = CrossingPurchase & {
 };
 
 const includedPatterns = includedSupplyTerms.map(term => ({ label: term.label, regex: new RegExp('\\b(' + term.pattern + ')\\b') }));
+const loadedHints = new RegExp('\\b(' + loadedProductHints + ')\\b');
 const loadedNames = intraLoadedProducts.map(name => fold(name).trim()).filter(name => name.length >= 4);
 
-/** Text of the purchase says it is an included supply and mentions nothing that is loaded to Intra. */
+/**
+ * The text says the purchase is an included supply (not loaded to Intra). It is only reported when
+ * nothing else in the text is a product that does get loaded: one such product is enough to load it.
+ */
 export function includedSupplyReason(text: string) {
   const folded = fold(text);
-  const hit = includedPatterns.find(term => term.regex.test(folded));
-  if (!hit || loadedNames.some(name => folded.includes(name))) return null;
-  return hit.label;
+  let rest = folded, first: string | null = null;
+  for (const term of includedPatterns) {
+    const found = rest.match(term.regex);
+    if (!found) continue;
+    first ??= term.label;
+    rest = rest.replace(new RegExp(term.regex.source, 'g'), ' ');
+  }
+  if (!first) return null;
+  if (loadedNames.some(name => folded.includes(name)) || loadedHints.test(rest)) return null;
+  return first;
 }
 
 /** Crosses each Mendel purchase with the Intra listing by invoice number (0004-00011178 = 00004-00011178). */

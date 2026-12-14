@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { IntraTransaction } from '@/contracts/intra-transactions';
-import { crossMendelWithIntra, inCrossingScope, outOfScopeReason, type CrossingPurchase } from './mendel-intra-crossing';
+import { crossMendelWithIntra, includedSupplyReason, inCrossingScope, outOfScopeReason, type CrossingPurchase } from './mendel-intra-crossing';
 
 const purchase = (over: Partial<CrossingPurchase>): CrossingPurchase => ({ transactionId: 'T', date: '2026-10-05', user: 'Ana', merchant: 'YPF', amount: 100, currency: 'ARS', budget: 'CIVIL - NOA', invoice: '00351-00000352', status: 'CONFIRMADA', ...over });
 const line = (over: Partial<IntraTransaction>): IntraTransaction => ({ row: 1, date: '2026-10-06', invoice: '0351-00000352', product: 'Gasoil Estandar', scope: '', operation: '', site: '', cell: '', link: null, billed: 10, used: 1, adjustment: 0, status: 'Descargado', downloaded: true, duplicate: false, fuel: true, ...over });
@@ -52,5 +52,26 @@ describe('fuera del cruce por texto', () => {
     expect(rows.map(row => row.transactionId)).toEqual(['ok']);
     expect(outOfScopeReason(purchase({ comment: 'compra toyota' }))).toBe('Toyota');
     expect(outOfScopeReason(purchase({ comment: 'Almuerzo' }))).toBe('Almuerzos y comidas');
+  });
+});
+
+describe('detección de insumos incluidos con comentarios reales', () => {
+  const included = (comment: string) => includedSupplyReason(comment);
+  it('does not call "limpieza de radiador con agua desmineralizada y anticongelante" an included supply', () => {
+    expect(included('Insumos para preventivo de GEF. limpieza de radiador y puesta de agua desmineralizada y aditivo anticongelante.')).toBeNull();
+  });
+  it('only counts fuel bought for the brush cutter, not the machine or its repair', () => {
+    expect(included('Nafta para desmalezar varios sitios')).toBe('Nafta dezmalezado');
+    expect(included('Reparación de desmalezadora')).toBeNull();
+    expect(included('Repuesto para maquina de desmalezar')).toBeNull();
+  });
+  it('keeps the purchase pending when a product that is loaded to Intra shows up', () => {
+    expect(included('Cable, toma exterior, mecha, tornillos y tarugos')).toBeNull();
+    expect(included('Bulones y filtro de aire')).toBeNull();
+  });
+  it('still detects plain included supplies', () => {
+    expect(included('Estopa para sitio')).toBe('Estopa');
+    expect(included('Se compra silicona en cartucho')).toBe('Siliconas y selladores');
+    expect(included('Insumos para limpieza en gral')).toBe('Limpieza');
   });
 });

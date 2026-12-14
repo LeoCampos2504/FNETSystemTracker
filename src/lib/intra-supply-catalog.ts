@@ -206,9 +206,11 @@ export const includedSupplyTerms: Array<{ label: string; pattern: string }> = [
   { label: 'Pitones', pattern: 'pitones?' }, { label: 'Remaches', pattern: 'remaches?' },
   { label: 'Tacos / fijaciones', pattern: 'tacos? fisher|fijaciones?|tacos?' },
   { label: 'Tornillos', pattern: 'tornillos?' }, { label: 'Tuercas', pattern: 'tuercas?' },
-  { label: 'Aceite 2T', pattern: 'aceite 2 ?t' }, { label: 'Bolsas', pattern: 'bolsas?' },
-  { label: 'Limpieza', pattern: 'limpieza|lavandina|detergente|trapos?|esponjas?|desengrasante' },
-  { label: 'Herbicidas', pattern: 'herbicidas?|glifosato' }, { label: 'Nafta dezmalezado', pattern: 'dezmalez\\w*|desmalez\\w*' },
+  { label: 'Aceite 2T', pattern: '(aceite|aditivo|mezcla) (para )?2 ?t|2 ?t' }, { label: 'Bolsas', pattern: 'bolsas?' },
+  { label: 'Limpieza', pattern: '(productos?|insumos?|articulos?|elementos?) (de|para) limpieza|insumos? para limpieza|lavandina|detergente|trapos?|esponjas?|desengrasante|bolsas? de residuos?|escobas?|cera' },
+  { label: 'Herbicidas', pattern: 'herbicidas?|glifosato|hormiguicidas?' },
+  // Fuel (or its mix) bought for the brush cutter; the machine itself or its repair is not an included supply.
+  { label: 'Nafta dezmalezado', pattern: '(nafta|combustible|mezcla)\\b[^.]{0,60}\\b(des|dez)malez\\w*|(des|dez)malez\\w*\\b[^.]{0,30}\\b(nafta|combustible|mezcla)' },
   { label: 'Tanza', pattern: 'tanza' }, { label: 'Venenos y repelentes', pattern: 'venenos?|repelentes?|raticidas?|insecticidas?' },
   { label: 'Cinta de enmascarar', pattern: 'cinta de enmascar\\w*|enmascarar' },
   { label: 'Diluyentes', pattern: 'diluyentes?|thinner|aguarras' }, { label: 'Estopa', pattern: 'estopa' },
@@ -221,3 +223,9 @@ export const includedSupplyTerms: Array<{ label: string; pattern: string }> = [
   { label: 'Termocontraible', pattern: 'termocontraibles?' }, { label: 'Varillas para soldar', pattern: 'varillas? para soldar' },
   { label: 'Masilla', pattern: 'masilla' }, { label: 'Clavos', pattern: 'clavos?' },
 ];
+
+/**
+ * Words that show a purchase also has something that IS loaded to Intra. If any appears next to an
+ * included supply, the whole purchase is loaded (one product that goes is enough).
+ */
+export const loadedProductHints = 'aceites?|refrigerantes?|anticongelantes?|agua (destilada|desmineralizada|desionizada)|baterias?|filtros?|gas ?oil|diesel|nafta|combustibles?|cables?|bombas?|correas?|fusibles?|termicas?|termomagneticas?|contactor\\w*|reles?|lamparas?|pinturas?|cemento|canos?|caneria|tubos?|mangueras?|valvulas?|canillas?|candados?|cerraduras?|cadenas?|matafuegos?|extintores?|sensor\\w*|termostatos?|transformador\\w*|capacitor\\w*|fotocontrol\\w*|chapas?|alquiler|repuestos?';
