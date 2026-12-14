@@ -12,6 +12,8 @@ export const inCrossingScope = (budget: string | null | undefined) => {
 export type CrossingPurchase = {
   transactionId: string; date: string; user: string | null; merchant: string | null;
   amount: number; currency: string; budget: string | null; invoice: string | null; status: string | null;
+  /** Comment typed in Mendel ("Notas" column of the export). */
+  comment?: string | null;
 };
 export type CrossingState = 'UPLOADED' | 'NOT_UPLOADED' | 'NO_INVOICE';
 export type CrossingRow = CrossingPurchase & {

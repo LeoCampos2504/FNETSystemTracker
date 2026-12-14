@@ -27,7 +27,7 @@ export function MendelIntraCrossing() {
     return () => { active = false; };
   }, []);
   const count = (state: CrossingState) => data?.rows.filter(row => row.state === state).length ?? 0;
-  const shown = useMemo(() => (data?.rows ?? []).filter(row => (filter === "ALL" || row.state === filter) && (!query.trim() || fold([row.user, row.merchant, row.invoice, row.transactionId, row.budget].join(" ")).includes(fold(query)))), [data, filter, query]);
+  const shown = useMemo(() => (data?.rows ?? []).filter(row => (filter === "ALL" || row.state === filter) && (!query.trim() || fold([row.user, row.merchant, row.invoice, row.transactionId, row.budget, row.comment].join(" ")).includes(fold(query)))), [data, filter, query]);
   const pendingAmount = useMemo(() => (data?.rows ?? []).filter(row => row.state === "NOT_UPLOADED").reduce((sum, row) => sum + row.amount, 0), [data]);
 
   return <main className="mendel-page">
@@ -46,11 +46,11 @@ export function MendelIntraCrossing() {
     </section>
     <section className="mendel-table-card">
       <div className="mendel-table-heading"><div><h2>{labels[filter as CrossingState] ?? "Todas las compras"}</h2><p>{data ? `${shown.length} compras` : "Cargando…"}{data?.intra.listing ? ` · listado de Intra del ${new Date(data.intra.listing.importedAt).toLocaleDateString("es-AR")}` : ""}</p></div>
-        <input type="search" placeholder="Buscar persona, comercio o factura" value={query} onChange={event => setQuery(event.target.value)} aria-label="Buscar" /></div>
-      <div className="mendel-table-wrap"><table><thead><tr><th>Fecha</th><th>Persona</th><th>Comercio</th><th>Presupuesto</th><th>N° factura</th><th>Importe</th><th>Intra</th></tr></thead><tbody>
-        {shown.map(row => <tr key={row.transactionId}><td>{day(row.date)}</td><td>{row.user ?? "—"}</td><td>{row.merchant ?? "—"}</td><td>{row.budget ?? "—"}</td><td>{row.invoice ?? "—"}</td><td>{money(row.amount, row.currency)}</td>
+        <input type="search" placeholder="Buscar persona, comercio, factura o comentario" value={query} onChange={event => setQuery(event.target.value)} aria-label="Buscar" /></div>
+      <div className="mendel-table-wrap"><table><thead><tr><th>Fecha</th><th>Persona</th><th>Comercio</th><th>Presupuesto</th><th>N° factura</th><th>Importe</th><th>Comentario de Mendel</th><th>Intra</th></tr></thead><tbody>
+        {shown.map(row => <tr key={row.transactionId}><td>{day(row.date)}</td><td>{row.user ?? "—"}</td><td>{row.merchant ?? "—"}</td><td>{row.budget ?? "—"}</td><td>{row.invoice ?? "—"}</td><td>{money(row.amount, row.currency)}</td><td>{row.comment || "Sin comentario"}</td>
           <td><strong>{labels[row.state]}</strong>{row.state === "UPLOADED" && <small style={{ display: "block" }}>{row.lines} renglones · {row.downloaded} descargados{row.rejected ? ` · ${row.rejected} rechazados` : ""}{row.products.length ? ` · ${row.products.join(", ")}` : ""}</small>}</td></tr>)}
-        {data && !shown.length && <tr><td colSpan={7}>Nada para mostrar con este filtro.</td></tr>}
+        {data && !shown.length && <tr><td colSpan={8}>Nada para mostrar con este filtro.</td></tr>}
       </tbody></table></div>
     </section>
     <p className="mendel-footnote">El cruce es automático por número de factura (0004-00011178 y 00004-00011178 son la misma). Una factura cuenta como subida si aparece en el Listado de transacciones o en el export de Insumos de Intra. Se excluyen viáticos, flota, administración y gastos rechazados.</p>
