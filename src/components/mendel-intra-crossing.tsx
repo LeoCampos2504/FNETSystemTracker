@@ -2,8 +2,10 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { ArrowLeft } from "lucide-react";
-import type { CrossingRow, CrossingState } from "@/lib/mendel-intra-crossing";
+import { ArrowLeft, Download } from "lucide-react";
+import type { CrossingRow, CrossingSource, CrossingState } from "@/lib/mendel-intra-crossing";
+import { purchaseControlWorkbook } from "@/lib/purchase-control-xlsx";
+import { MendelDateRange } from "./mendel-date-range";
 import { fold } from "@/lib/filters";
 import "./mendel-purchases-page.css";
 import x from "./mendel-intra-crossing.module.css";
@@ -12,6 +14,7 @@ type Data = { excluded: { budget: string; count: number }[]; rows: CrossingRow[]
 type Filter = CrossingState | "ALL";
 const labels: Record<CrossingState, string> = { NOT_UPLOADED: "Falta subir a Intra", NO_INVOICE: "Sin n° de factura en Mendel", UPLOADED: "Ya subida", INCLUDED: "Insumo incluido · no se sube" };
 const tone: Record<CrossingState, string> = { NOT_UPLOADED: x.not, NO_INVOICE: x.none, UPLOADED: x.ok, INCLUDED: x.inc };
+const sourceLabels: Record<CrossingSource, string> = { LISTING: "Figura en el listado de Intra", MANUAL_UPLOADED: "Marcada a mano como subida", OBSERVATION: "Tu observación dice «incluido»", MANUAL_NOT_REQUIRED: "Marcada a mano: no se carga en Intra", KEYWORDS: "Detectada por palabras del comentario", NONE: "Sin marca ni coincidencia" };
 const money = (value: number, currency: string) => new Intl.NumberFormat("es-AR", { style: "currency", currency: currency || "ARS" }).format(value);
 const day = (value: string) => value.split("-").reverse().join("/");
 
@@ -20,6 +23,7 @@ export function MendelIntraCrossing() {
   const [error, setError] = useState("");
   const [filter, setFilter] = useState<Filter>("NOT_UPLOADED");
   const [query, setQuery] = useState("");
+  const [range, setRange] = useState({ from: "", to: "" });
   useEffect(() => {
     let active = true;
     fetch("/api/mendel/intra-crossing", { cache: "no-store" })
@@ -28,9 +32,23 @@ export function MendelIntraCrossing() {
       .catch((cause: unknown) => { if (active) setError(cause instanceof Error ? cause.message : "No pudimos armar el cruce."); });
     return () => { active = false; };
   }, []);
-  const count = (state: CrossingState) => data?.rows.filter(row => row.state === state).length ?? 0;
-  const shown = useMemo(() => (data?.rows ?? []).filter(row => (filter === "ALL" || row.state === filter) && (!query.trim() || fold([row.user, row.merchant, row.invoice, row.transactionId, row.budget, row.comment, row.observation].join(" ")).includes(fold(query)))), [data, filter, query]);
-  const pendingAmount = useMemo(() => (data?.rows ?? []).filter(row => row.state === "NOT_UPLOADED").reduce((sum, row) => sum + row.amount, 0), [data]);
+  const inRange = useMemo(() => (data?.rows ?? []).filter(row => (!range.from || row.date >= range.from) && (!range.to || row.date <= range.to)), [data, range]);
+  const count = (state: CrossingState) => inRange.filter(row => row.state === state).length;
+  const shown = useMemo(() => inRange.filter(row => (filter === "ALL" || row.state === filter) && (!query.trim() || fold([row.user, row.merchant, row.invoice, row.transactionId, row.budget, row.comment, row.observation].join(" ")).includes(fold(query)))), [inRange, filter, query]);
+  const pendingAmount = useMemo(() => inRange.filter(row => row.state === "NOT_UPLOADED").reduce((sum, row) => sum + row.amount, 0), [inRange]);
+  const bySource = useMemo(() => { const groups = new Map<string, number>(); for (const row of inRange) { const key = labels[row.state] + " · " + sourceLabels[row.source]; groups.set(key, (groups.get(key) ?? 0) + 1); } return [...groups].sort((a, b) => b[1] - a[1]); }, [inRange]);
+  const [status, setStatus] = useState("");
+  function downloadExcel() {
+    try {
+      const header = ["Estado en Intra", "Cómo se clasificó", "Fecha", "Persona", "Comercio", "Presupuesto", "N° factura", "Importe", "Moneda", "Comentario de Mendel", "Observación de FNET", "Renglones en Intra", "Descargados en Intra", "ID Mendel"];
+      const lines = shown.map(row => [labels[row.state], row.reason ?? sourceLabels[row.source], day(row.date), row.user ?? "", row.merchant ?? "", row.budget ?? "", row.invoice ?? "", String(row.amount), row.currency, row.comment ?? "", row.observation ?? "", String(row.lines), String(row.downloaded), row.transactionId]);
+      const blob = new Blob([new Uint8Array(purchaseControlWorkbook([header, ...lines]))], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+      const url = URL.createObjectURL(blob), link = document.createElement("a");
+      link.href = url; link.download = `Cruce-Mendel-Intra-${(range.from || data?.from || "inicio")}_${(range.to || "hoy")}-${filter}.xlsx`;
+      link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setStatus(`Excel descargado: ${shown.length} compras con el filtro actual.`);
+    } catch { setStatus("No se pudo generar el Excel."); }
+  }
 
   return <main className="mendel-page">
     <header className="mendel-header">
@@ -50,7 +68,9 @@ export function MendelIntraCrossing() {
     {data && data.excluded.length > 0 && <p className={x.out}><strong>Fuera del cruce (no se suben a Intra): {data.excluded.reduce((sum, item) => sum + item.count, 0)} gastos.</strong> {data.excluded.map(item => `${item.budget} ${item.count}`).join(" · ")}.</p>}
     <section className="mendel-table-card">
       <div className="mendel-table-heading"><div><h2>{labels[filter as CrossingState] ?? "Todas las compras"}</h2><p>{data ? `${shown.length} compras` : "Cargando…"}{data?.intra.listing ? ` · listado de Intra del ${new Date(data.intra.listing.importedAt).toLocaleDateString("es-AR")}` : ""}</p></div>
-        <input type="search" placeholder="Buscar persona, comercio, factura o comentario" value={query} onChange={event => setQuery(event.target.value)} aria-label="Buscar" /></div>
+        <div className="mendel-controls"><MendelDateRange from={range.from} to={range.to} onChange={setRange} /><input type="search" placeholder="Buscar persona, comercio, factura o comentario" value={query} onChange={event => setQuery(event.target.value)} aria-label="Buscar" /><button type="button" className="button primary" onClick={downloadExcel} disabled={!shown.length}><Download size={15} /> Descargar Excel</button></div></div>
+      {status && <p className="mendel-message success" role="status">{status}</p>}
+      {bySource.length > 0 && <details className={x.out}><summary>Cómo se clasificó cada compra ({inRange.length})</summary><ul>{bySource.map(([name, total]) => <li key={name}><strong>{total}</strong> · {name}</li>)}</ul></details>}
       <div className={x.wrap}><table className={x.table}>
         <colgroup><col style={{ width: 170 }} /><col style={{ width: 82 }} /><col style={{ width: 150 }} /><col style={{ width: 170 }} /><col style={{ width: 100 }} /><col style={{ width: 120 }} /><col style={{ width: 110 }} /><col /></colgroup>
         <thead><tr><th>Estado en Intra</th><th>Fecha</th><th>Persona</th><th>Comercio</th><th>Presupuesto</th><th>N° factura</th><th className={x.num}>Importe</th><th>Comentario de Mendel y observación</th></tr></thead><tbody>

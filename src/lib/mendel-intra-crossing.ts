@@ -49,7 +49,10 @@ export type CrossingRow = CrossingPurchase & {
   lines: number; downloaded: number; products: string[]; rejected: number;
   /** Why it is an included supply (not loaded to Intra), or what to double-check. */
   reason: string | null;
+  /** What decided the state: the Intra listing, a hand mark, an observation, keywords or nothing. */
+  source: CrossingSource;
 };
+export type CrossingSource = 'LISTING' | 'MANUAL_UPLOADED' | 'OBSERVATION' | 'MANUAL_NOT_REQUIRED' | 'KEYWORDS' | 'NONE';
 
 const includedPatterns = includedSupplyTerms.map(term => ({ label: term.label, regex: new RegExp('\\b(' + term.pattern + ')\\b') }));
 const loadedHints = new RegExp('\\b(' + loadedProductHints + ')\\b');
@@ -91,15 +94,15 @@ export function crossMendelWithIntra(purchases: CrossingPurchase[], listing: Int
       const empty = { lines: 0, downloaded: 0, products: [] as string[], rejected: 0 };
       if (!found.length) {
         // What was marked by hand in the purchase control always wins over the automatic guess.
-        if (purchase.manualUploaded === true) return { ...purchase, ...empty, state: 'UPLOADED', reason: 'Marcada a mano como subida' };
-        if (observationSaysIncluded(purchase.observation)) return { ...purchase, ...empty, state: 'INCLUDED', reason: 'Tu observación dice que es incluido' };
-        if (purchase.requiresIntra === false) return { ...purchase, ...empty, state: 'INCLUDED', reason: 'Marcado a mano: no se carga en Intra' };
+        if (purchase.manualUploaded === true) return { ...purchase, ...empty, state: 'UPLOADED', source: 'MANUAL_UPLOADED', reason: 'Marcada a mano como subida' };
+        if (observationSaysIncluded(purchase.observation)) return { ...purchase, ...empty, state: 'INCLUDED', source: 'OBSERVATION', reason: 'Tu observación dice que es incluido' };
+        if (purchase.requiresIntra === false) return { ...purchase, ...empty, state: 'INCLUDED', source: 'MANUAL_NOT_REQUIRED', reason: 'Marcado a mano: no se carga en Intra' };
         const guess = purchase.requiresIntra === true || purchase.manualUploaded === false ? null : includedSupplyReason([purchase.comment, purchase.description].join(' '));
-        if (guess) return { ...purchase, ...empty, state: 'INCLUDED', reason: 'Insumo incluido detectado: ' + guess };
-        return { ...purchase, ...empty, state: key ? 'NOT_UPLOADED' : 'NO_INVOICE', reason: null };
+        if (guess) return { ...purchase, ...empty, state: 'INCLUDED', source: 'KEYWORDS', reason: 'Insumo incluido detectado: ' + guess };
+        return { ...purchase, ...empty, state: key ? 'NOT_UPLOADED' : 'NO_INVOICE', source: 'NONE', reason: null };
       }
       return {
-        ...purchase, state: 'UPLOADED', reason: null, lines: found.length,
+        ...purchase, state: 'UPLOADED', source: 'LISTING', reason: null, lines: found.length,
         downloaded: found.filter(line => line.downloaded && !line.duplicate).length,
         rejected: found.filter(line => /rechazado/i.test(line.status)).length,
         products: [...new Set(found.map(line => line.product))].slice(0, 4),
