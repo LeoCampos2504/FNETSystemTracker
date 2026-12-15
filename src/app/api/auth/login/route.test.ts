@@ -55,7 +55,7 @@ describe("login through Railway public HTTPS ingress", () => {
     expect((await response.json()).user.id).toBe(admin.id);
     expect(mocks.consume).toHaveBeenCalledTimes(2);
     expect(mocks.compare).toHaveBeenCalledWith("test-password-only", "test-hash");
-    expect(mocks.session).toHaveBeenCalledWith(admin.id, 1800);
+    expect(mocks.session).toHaveBeenCalledWith(admin.id, 60 * 60 * 3);
     expect(response.headers.get("set-cookie")).toMatch(/HttpOnly/i);
     expect(response.headers.get("set-cookie")).toMatch(/Secure/i);
     expect(response.headers.get("set-cookie")).toMatch(/SameSite=strict/i);
