@@ -259,7 +259,14 @@ function FuelLoads({ rows, onOpen, onToggle, onRecoverDate, savingId="", intra }
 }) {
   const [filter, setFilter] = useState("all");
   const [sort, setSort] = useState("newest");
+  const [search, setSearch] = useState("");
+  const terms = fold(search).split(" ").filter(Boolean);
   const ranked = rows.filter(load => {
+    if (terms.length) {
+      const invoices = [...(intra?.bySource.get(load.id) ?? []), ...(intra?.byFormEvidence.get(load.id) ?? [])].map(move => move.invoice);
+      const haystack = fold([load.formCode, load.siteCode, load.siteName, load.origin, load.hourmeter, load.fuel, ...invoices].filter(Boolean).join(" "));
+      if (!terms.every(word => haystack.includes(word))) return false;
+    }
     if (filter === "all") return true;
     const { status, listing } = fuelDischarge(load, intra?.bySource.get(load.id) ?? [], !!intra?.data?.report, !!intra?.reviewSources.has(load.id));
     return filter === "review" ? status === "review" : listing === filter;
@@ -267,6 +274,7 @@ function FuelLoads({ rows, onOpen, onToggle, onRecoverDate, savingId="", intra }
   const visible = sort === "oldest" ? [...ranked.filter(load => load.date).reverse(), ...ranked.filter(load => !load.date)] : ranked;
   return <>
     <div className={s.toolbar}>
+      <label>Buscar carga<input type="search" value={search} onChange={event => setSearch(event.target.value)} placeholder="N° de factura, formulario, sitio…" /></label>
       <label>Estado de descarga<select value={filter} onChange={event => setFilter(event.target.value)}>
         <option value="all">Todas las cargas</option>
         <option value="downloaded">Descargadas en su totalidad</option>
@@ -278,7 +286,7 @@ function FuelLoads({ rows, onOpen, onToggle, onRecoverDate, savingId="", intra }
         <option value="newest">Más recientes primero</option><option value="oldest">Más antiguas primero</option>
       </select></label>
     </div>
-    <Paged key={filter + sort} tableClass={c.fuelTable} rows={visible} empty="No hay cargas de combustible para este filtro."
+    <Paged key={filter + sort + search} tableClass={c.fuelTable} rows={visible} empty="No hay cargas de combustible para este filtro."
       head={["Sitio y formulario", "Realización y origen", "Carga en sitio (Sytex)", "Factura y litros en Intra", "Controles manuales"]} render={load => <tr key={load.id}>
       <td data-label="Sitio y formulario">{onOpen ? <SiteName row={load} onOpen={onOpen}/> : <><strong>{load.siteCode}</strong><small>{load.siteName}</small></>}
         <small>{load.project ? projectLabel(load.project) : "Sin operación"}</small><FormLink code={load.formCode} link={load.link}/>
