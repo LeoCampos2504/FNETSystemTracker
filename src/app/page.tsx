@@ -216,7 +216,7 @@ export default function Home() {
       return response.json() as Promise<{ user: User }>;
     }).then(({ user }) => { setRole(user.role); setLoggedIn(true); }).catch(() => setLoggedIn(false)).finally(() => setAuthLoading(false));
   }, []);
-  // The session lasts 30 minutes: when it ends, say so and go back to the login instead of leaving every screen stuck.
+  // The session lasts 3 hours: when it ends, say so and go back to the login instead of leaving every screen stuck.
   const [sessionExpired, setSessionExpired] = useState(false);
   useEffect(() => {
     if (useMockData || !loggedIn) return;
