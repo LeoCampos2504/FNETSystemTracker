@@ -195,6 +195,8 @@ export const intraLoadedProducts: string[] = [
   "Zocalo para Rele"
 ];
 
+export const toolsLabel = 'Herramientas';
+
 /**
  * "Insumos incluidos": consumables covered by the contract. They are NOT loaded to Intra.
  * Each entry is a regular expression applied to folded text (no accents, lowercase).
@@ -208,10 +210,10 @@ export const includedSupplyTerms: Array<{ label: string; pattern: string }> = [
   { label: 'Tornillos', pattern: 'tornillos?' }, { label: 'Tuercas', pattern: 'tuercas?' },
   { label: 'Aceite 2T', pattern: '(aceite|aditivo|mezcla) (para )?2 ?t|2 ?t' }, { label: 'Bolsas', pattern: 'bolsas?' },
   { label: 'Limpieza', pattern: '(productos?|insumos?|articulos?|elementos?) (de|para) limpieza|insumos? para limpieza|lavandina|detergente|trapos?|esponjas?|desengrasante|bolsas? de residuos?|escobas?|cera' },
-  { label: 'Herbicidas', pattern: 'herbicidas?|glifosato|hormiguicidas?' },
-  // Fuel (or its mix) bought for the brush cutter; the machine itself or its repair is not an included supply.
-  { label: 'Nafta dezmalezado', pattern: '(nafta|combustible|mezcla)\\b[^.]{0,60}\\b(des|dez)malez\\w*|(des|dez)malez\\w*\\b[^.]{0,30}\\b(nafta|combustible|mezcla)' },
-  { label: 'Tanza', pattern: 'tanza' }, { label: 'Venenos y repelentes', pattern: 'venenos?|repelentes?|raticidas?|insecticidas?' },
+  { label: 'Herbicidas', pattern: 'herbicidas?|glifosato|glifo( pampa)?|metsulfuron|paraquat|power plus|hormiguicidas?' },
+  // Fuel (or its mix) bought for the brush cutter.
+  { label: 'Nafta dezmalezado', pattern: '(nafta|combustible|mezcla)\\b[^.]{0,60}\\b((des|dez)malez\\w*|moto ?guadanas?|guadanas?|bordeadoras?)|((des|dez)malez\\w*|moto ?guadanas?|guadanas?|bordeadoras?)\\b[^.]{0,30}\\b(nafta|combustible|mezcla)' },
+  { label: 'Tanza', pattern: 'tanza' }, { label: 'Venenos y repelentes', pattern: 'venenos?|repelentes?|raticidas?|insecticidas?|cipermetrina' },
   { label: 'Cinta de enmascarar', pattern: 'cinta de enmascar\\w*|enmascarar' },
   { label: 'Diluyentes', pattern: 'diluyentes?|thinner|aguarras' }, { label: 'Estopa', pattern: 'estopa' },
   { label: 'Lijas', pattern: 'lijas?' }, { label: 'Pinceles y rodillos', pattern: 'pinceles?|rodillos?' },
@@ -222,6 +224,8 @@ export const includedSupplyTerms: Array<{ label: string; pattern: string }> = [
   { label: 'Precintos', pattern: 'precintos?' }, { label: 'Terminales', pattern: 'terminales? (de )?(cable|electric\\w*|ojal|pin)' },
   { label: 'Termocontraible', pattern: 'termocontraibles?' }, { label: 'Varillas para soldar', pattern: 'varillas? para soldar' },
   { label: 'Masilla', pattern: 'masilla' }, { label: 'Clavos', pattern: 'clavos?' },
+  // Tools are never loaded to Intra (the rare one left on a site is marked by hand).
+  { label: toolsLabel, pattern: 'herramientas?|amoladoras?|taladros?|martillos?|pinzas?( amperometricas?)?|alicates?|destornillador(es)?|llaves? (francesas?|combinadas?|inglesas?|allen|stilson)|tenazas?|serruchos?|palas?|mazas?|machetes?|carretillas?|cintas? metricas?|(des|dez)malezadoras?|moto ?guadanas?|bordeadoras?|hidrolavadoras?|soldadoras?|multimetros?|testers?|crimpeadoras?' },
 ];
 
 /**

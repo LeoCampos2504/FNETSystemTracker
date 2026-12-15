@@ -106,3 +106,65 @@ describe('Intra invoice list as a source', () => {
     expect(row).toMatchObject({ state: 'INCLUDED', source: 'MANUAL_NOT_REQUIRED', intraInvoice: { analystComment: 'Falta remito' } });
   });
 });
+
+describe('combustible solo para BIM y grupo electrógeno', () => {
+  const fuel = (comment: string | null, over: Partial<CrossingPurchase> = {}) => outOfScopeReason(purchase({ budget: 'COMBUSTIBLE', comment, ...over }));
+  it('keeps BIM and generator loads', () => {
+    expect(fuel('Combustible Diesel 500 Operación: Tanque BIMNCantidad: 200 litros')).toBeNull();
+    expect(fuel('5 litros de combustible nafta súper para grupo portátil nuevo')).toBeNull();
+    expect(fuel('Nafta para el GE del sitio')).toBeNull();
+    expect(fuel('Carga de grupo electrógeno')).toBeNull();
+    expect(fuel('Gasoil para el grupo, llevado en la camioneta')).toBeNull();
+  });
+  it('leaves vehicle and unrelated loads out', () => {
+    expect(fuel('Combustible infinia diesel a camioneta AD 736 RC para correctivo de GE')).toBe('Combustible fuera del BIM y GE');
+    expect(fuel('Carga de combustible en Shell AD715UZ')).toBe('Combustible fuera del BIM y GE');
+  });
+  it('respects hand marks and flags fuel without comment', () => {
+    expect(fuel('Carga YPF', { requiresIntra: true })).toBeNull();
+    const [row] = crossMendelWithIntra([purchase({ budget: 'COMBUSTIBLE', invoice: '0001-00000009' })], []);
+    expect(row).toMatchObject({ state: 'NOT_UPLOADED', reason: 'Combustible sin comentario: confirmar si es del BIM o GE' });
+  });
+});
+
+describe('reglas de incluidos confirmadas', () => {
+  it('treats herbicides, poisons, brush cutter fuel and tools as not loaded', () => {
+    expect(includedSupplyReason('Herbicida para sitio')).toBe('Herbicidas');
+    expect(includedSupplyReason('Venenos para ratas')).toBe('Venenos y repelentes');
+    expect(includedSupplyReason('Nafta para motoguadaña')).toBe('Nafta dezmalezado');
+    expect(includedSupplyReason('Compra de amoladora y llaves combinadas')).toBe('Herramientas');
+  });
+  it('loads the purchase when something else in it is loaded', () => {
+    expect(includedSupplyReason('Pincel, cinta aisladora, precintos y un tacho de pintura')).toBeNull();
+    expect(includedSupplyReason('Martillo y jabalina de 1mts')).toBeNull();
+  });
+  it('does not take part of a word for a product', () => {
+    expect(includedSupplyReason('Tornillos, mantenimiento general')).toBe('Tornillos');
+    expect(includedSupplyReason('Precintos para relevamiento')).toBe('Precintos');
+  });
+});
+
+describe('observaciones y marcas a mano', () => {
+  const one = (over: Partial<CrossingPurchase>) => crossMendelWithIntra([purchase({ invoice: '0001-00000009', ...over })], [])[0];
+  it('does not load tools or charges to the person', () => {
+    expect(one({ observation: 'herramienta' })).toMatchObject({ state: 'INCLUDED', reason: 'Tu observación dice herramienta' });
+    expect(one({ observation: 'descuento por robo' })).toMatchObject({ state: 'INCLUDED', reason: 'Tu observación dice descuento' });
+  });
+  it('takes "subida" as uploaded, but not "no subida"', () => {
+    expect(one({ observation: 'subida' }).state).toBe('UPLOADED');
+    expect(one({ observation: 'no es factura a o c.. no subida' }).state).toBe('NOT_UPLOADED');
+  });
+  it('keeps the hand mark "Cargada" above any observation and flags a contradiction with Intra', () => {
+    expect(one({ observation: 'descuento', manualUploaded: true }).state).toBe('UPLOADED');
+    const [row] = crossMendelWithIntra([purchase({ manualUploaded: false })], [line({})]);
+    expect(row.reason).toContain('la marcaste como no cargada');
+  });
+});
+
+describe('palabras pegadas en los comentarios de Mendel', () => {
+  it('still reads the word glued to the signature or the form number', () => {
+    expect(includedSupplyReason('Nafta para motoguadañaok - Eugenia Salto 9/12')).toBe('Nafta dezmalezado');
+    expect(includedSupplyReason('Compra de tornillosFO-26-771537')).toBe('Tornillos');
+    expect(outOfScopeReason(purchase({ comment: 'Dos almuerzosok - Eugenia Salto 19/10' }))).toBe('Almuerzos y comidas');
+  });
+});

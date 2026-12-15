@@ -2,9 +2,9 @@ import type { IntraTransaction, IntraUsage } from '@/contracts/intra-transaction
 import { fold } from './filters';
 import { invoiceNumberKey } from './intra-transactions';
 import { invoiceMatcher, type IntraInvoice } from './intra-invoice-list';
-import { includedSupplyTerms, intraLoadedProducts, loadedProductHints } from './intra-supply-catalog';
+import { includedSupplyTerms, intraLoadedProducts, loadedProductHints, toolsLabel } from './intra-supply-catalog';
 
-/** Only these Mendel budgets are loaded to Intra: every CIVIL zone and COMBUSTIBLE. */
+/** Only these Mendel budgets are loaded to Intra: every CIVIL zone and COMBUSTIBLE (BIM and generator only). */
 export const crossingFrom = '2026-09-01';
 export const inCrossingScope = (budget: string | null | undefined) => {
   const name = fold(budget ?? '');
@@ -13,13 +13,25 @@ export const inCrossingScope = (budget: string | null | undefined) => {
 
 const mealPattern = /\b(almuerzos?|cenas?|comidas?|desayunos?|meriendas?|viandas?|refrigerios?|menu|viaticos?)\b/;
 const toyotaPattern = /\btoyota\b/;
+// Fuel is loaded only for the BIM tank or a generator. Mendel comments glue words ("Tanque BIMNCantidad").
+const bimPattern = /\bbim(?!estr)/;
+const generatorFuelPattern = /\bpara (el |un |los )?(ge(?![a-z])|grupos?\b|generador)|\b(nafta|combustible|gas ?oil|diesel)( \w+){0,2} (ge(?![a-z])|grupos? (electrogeno|portatil)|generador)/;
+const generatorPattern = /\bge(?![a-z])|\bgrupos? (electrogenos?|portatil)|\bgenerador/;
+const vehiclePattern = /\b(camionetas?|hilux|fiorino|vehiculos?|patente)\b/;
+const fuelForSite = (text: string) => bimPattern.test(text) || generatorFuelPattern.test(text) || (generatorPattern.test(text) && !vehiclePattern.test(text));
+const fuelComment = (purchase: Pick<CrossingPurchase, 'comment' | 'description' | 'observation'>) => fold([purchase.comment, purchase.observation, purchase.description].join(' '));
+/** Mendel drops line breaks, gluing the signature or the form number to the last word ("motoguadañaok - Eugenia"). */
+const unglue = (text: string) => fold(text).replace(/ok ?- ?(?=eugenia)/g, ' ok - ').replace(/(?=(fo|ta)-\d{2}-\d)/g, ' ');
 /** Why a Mendel purchase is outside the Intra cross-check (null when it belongs in it). */
-export function outOfScopeReason(purchase: Pick<CrossingPurchase, 'budget' | 'comment' | 'description' | 'merchant' | 'status' | 'observation'>) {
+export function outOfScopeReason(purchase: Pick<CrossingPurchase, 'budget' | 'comment' | 'description' | 'merchant' | 'status' | 'observation' | 'requiresIntra' | 'manualUploaded'>) {
   if (/rechaz/i.test(purchase.status ?? '')) return null; // rejected purchases are dropped, not reported
   if (!inCrossingScope(purchase.budget)) return purchase.budget || 'Sin presupuesto';
-  const text = fold([purchase.comment, purchase.observation, purchase.description, purchase.merchant].join(' '));
+  const text = unglue([purchase.comment, purchase.observation, purchase.description, purchase.merchant].join(' '));
   if (toyotaPattern.test(text)) return 'Toyota';
   if (mealPattern.test(text)) return 'Almuerzos y comidas';
+  // A fuel purchase with no comment stays in the cross-check to be confirmed; hand marks always win.
+  const marked = purchase.requiresIntra === true || purchase.manualUploaded === true;
+  if (fold(purchase.budget ?? '') === 'combustible' && !marked && fuelComment(purchase) && !fuelForSite(text)) return 'Combustible fuera del BIM y GE';
   return null;
 }
 
@@ -34,6 +46,8 @@ export type CrossingPurchase = {
   requiresIntra?: boolean | null;
   /** Manual "Subido a Intra" of the purchase control: true / false / not confirmed. */
   manualUploaded?: boolean | null;
+  /** Manual "Descargado en Intra" of the purchase control. */
+  manualDownloaded?: boolean | null;
   /** FNET observation typed by hand in the purchase control. */
   observation?: string | null;
 };
@@ -42,6 +56,17 @@ export type CrossingPurchase = {
 export const observationSaysIncluded = (text: string | null | undefined) => {
   const folded = fold(text ?? '');
   return /\bincluid[oa]s?\b/.test(folded) && !/\bno (esta |est[aá] )?incluid[oa]s?\b/.test(folded);
+};
+/** Hand-written observations that decide on their own: a tool or a charge to the person is not loaded. */
+export const observationNotLoadedReason = (text: string | null | undefined) => {
+  if (observationSaysIncluded(text)) return 'Tu observación dice que es incluido';
+  const folded = fold(text ?? '');
+  if (/\bherramientas?\b/.test(folded)) return 'Tu observación dice herramienta';
+  return /\bdescuento\b/.test(folded) ? 'Tu observación dice descuento' : null;
+};
+export const observationSaysUploaded = (text: string | null | undefined) => {
+  const folded = fold(text ?? '');
+  return /\bsubid[ao]s?\b/.test(folded) && !/\bno (fue |esta )?subid[ao]s?\b/.test(folded);
 };
 export type CrossingState = 'UPLOADED' | 'NOT_UPLOADED' | 'NO_INVOICE' | 'INCLUDED';
 export type CrossingRow = CrossingPurchase & {
@@ -59,23 +84,29 @@ export type CrossingSource = 'LISTING' | 'INVOICE_LIST' | 'INVOICE_LIST_APPROX' 
 
 const includedPatterns = includedSupplyTerms.map(term => ({ label: term.label, regex: new RegExp('\\b(' + term.pattern + ')\\b') }));
 const loadedHints = new RegExp('\\b(' + loadedProductHints + ')\\b');
-const loadedNames = intraLoadedProducts.map(name => fold(name).trim()).filter(name => name.length >= 4);
+// Herbicides and poisons are in the Intra catalog but are never loaded; "General" and "Generico" are placeholders.
+const loadedNames = new RegExp('\\b(' + intraLoadedProducts.map(name => fold(name))
+  .filter(name => name.length >= 4 && !/herbicida|veneno|cipermetrina|^general$|^generico$/.test(name))
+  .map(name => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') + ')(es|s)?\\b');
 
 /**
  * The text says the purchase is an included supply (not loaded to Intra). It is only reported when
  * nothing else in the text is a product that does get loaded: one such product is enough to load it.
  */
 export function includedSupplyReason(text: string) {
-  const folded = fold(text);
-  let rest = folded, first: string | null = null;
+  const folded = unglue(text);
+  let rest = folded, named = folded, first: string | null = null;
   for (const term of includedPatterns) {
+    // Repairs and spare parts of a tool are not the tool itself.
+    if (term.label === toolsLabel && /reparaci|repuesto|arreglo|service/.test(folded)) continue;
     const found = rest.match(term.regex);
     if (!found) continue;
     first ??= term.label;
     rest = rest.replace(new RegExp(term.regex.source, 'g'), ' ');
+    if (term.label === toolsLabel) named = named.replace(new RegExp(term.regex.source, 'g'), ' ');
   }
   if (!first) return null;
-  if (loadedNames.some(name => folded.includes(name)) || loadedHints.test(rest)) return null;
+  if (loadedNames.test(named) || loadedHints.test(rest)) return null;
   return first;
 }
 
@@ -104,15 +135,18 @@ export function crossMendelWithIntra(purchases: CrossingPurchase[], listing: Int
         const manual = { ...empty, intraInvoice: match };
         // What was marked by hand in the purchase control always wins over the automatic guess.
         if (purchase.manualUploaded === true) return { ...purchase, ...manual, state: 'UPLOADED', source: 'MANUAL_UPLOADED', reason: 'Marcada a mano como subida' };
-        if (observationSaysIncluded(purchase.observation)) return { ...purchase, ...manual, state: 'INCLUDED', source: 'OBSERVATION', reason: 'Tu observación dice que es incluido' };
+        const notLoaded = observationNotLoadedReason(purchase.observation);
+        if (notLoaded) return { ...purchase, ...manual, state: 'INCLUDED', source: 'OBSERVATION', reason: notLoaded };
+        if (observationSaysUploaded(purchase.observation) && purchase.manualUploaded !== false) return { ...purchase, ...manual, state: 'UPLOADED', source: 'MANUAL_UPLOADED', reason: 'Tu observación dice que está subida' };
         if (purchase.requiresIntra === false) return { ...purchase, ...manual, state: 'INCLUDED', source: 'MANUAL_NOT_REQUIRED', reason: 'Marcado a mano: no se carga en Intra' };
         if (match) return { ...purchase, ...empty, state: 'UPLOADED', source: match.approximate ? 'INVOICE_LIST_APPROX' : 'INVOICE_LIST', reason: match.approximate ? `Coincidencia aproximada con ${match.invoice} de Intra: revisar` : null, intraInvoice: match };
+        const unclearFuel = fold(purchase.budget ?? '') === 'combustible' && !fuelComment(purchase);
         const guess = purchase.requiresIntra === true || purchase.manualUploaded === false ? null : includedSupplyReason([purchase.comment, purchase.description].join(' '));
         if (guess) return { ...purchase, ...empty, state: 'INCLUDED', source: 'KEYWORDS', reason: 'Insumo incluido detectado: ' + guess };
-        return { ...purchase, ...empty, state: key ? 'NOT_UPLOADED' : 'NO_INVOICE', source: 'NONE', reason: ambiguous.length ? 'Podría ser ' + [...new Set(ambiguous.map(item => item.invoice))].join(' o ') + ' de Intra: confirmar' : null };
+        return { ...purchase, ...empty, state: key ? 'NOT_UPLOADED' : 'NO_INVOICE', source: 'NONE', reason: unclearFuel ? 'Combustible sin comentario: confirmar si es del BIM o GE' : ambiguous.length ? 'Podría ser ' + [...new Set(ambiguous.map(item => item.invoice))].join(' o ') + ' de Intra: confirmar' : null };
       }
       return {
-        ...purchase, state: 'UPLOADED', source: 'LISTING', reason: null, lines: found.length,
+        ...purchase, state: 'UPLOADED', source: 'LISTING', reason: purchase.manualUploaded === false ? 'Figura en Intra, pero la marcaste como no cargada: revisar' : null, lines: found.length,
         downloaded: found.filter(line => line.downloaded && !line.duplicate).length,
         rejected: found.filter(line => /rechazado/i.test(line.status)).length,
         products: [...new Set(found.map(line => line.product))].slice(0, 4),

@@ -34,7 +34,7 @@ export async function GET() {
     ]);
     const observationById = new Map(observations.map(row => [row.id, row.observation]));
     const items: CrossingPurchase[] = purchases.map(row => ({
-      manualUploaded: states.get(row.id)?.uploaded ?? null, observation: observationById.get(row.id) ?? null,
+      manualUploaded: states.get(row.id)?.uploaded ?? null, manualDownloaded: states.get(row.id)?.downloaded ?? null, observation: observationById.get(row.id) ?? null,
       transactionId: row.id, date: operationalDateKey(row.date), user: row.user, merchant: row.merchant,
       amount: Number(row.amount), currency: row.currency, budget: row.budget, invoice: row.invoice, status: row.status, comment: row.comment, description: row.description, requiresIntra: row.requires,
     }));

@@ -12,7 +12,8 @@ import x from "./mendel-intra-crossing.module.css";
 
 type Data = { excluded: { budget: string; count: number }[]; rows: CrossingRow[]; from: string; intra: { invoices?: { fileName: string; importedAt: string } | null; listing: { fileName: string; importedAt: string } | null; usage: { fileName: string; importedAt: string } | null } };
 type Filter = CrossingState | "ALL";
-const labels: Record<CrossingState, string> = { NOT_UPLOADED: "Falta subir a Intra", NO_INVOICE: "Sin n° de factura en Mendel", UPLOADED: "Ya subida", INCLUDED: "Insumo incluido · no se sube" };
+const labels: Record<CrossingState, string> = { NOT_UPLOADED: "Falta subir a Intra", NO_INVOICE: "Sin n° de factura en Mendel", UPLOADED: "Ya subida", INCLUDED: "No se sube" };
+const mark = (value: boolean | null | undefined) => value === true ? "Sí" : value === false ? "No" : "Sin marcar";
 const tone: Record<CrossingState, string> = { NOT_UPLOADED: x.not, NO_INVOICE: x.none, UPLOADED: x.ok, INCLUDED: x.inc };
 const sourceLabels: Record<CrossingSource, string> = { LISTING: "Figura en el listado de Intra", INVOICE_LIST: "Figura en el listado de facturas de Intra", INVOICE_LIST_APPROX: "Coincidencia aproximada con el listado de facturas (difiere un dígito del punto de venta)", MANUAL_UPLOADED: "Marcada a mano como subida", OBSERVATION: "Tu observación dice «incluido»", MANUAL_NOT_REQUIRED: "Marcada a mano: no se carga en Intra", KEYWORDS: "Detectada por palabras del comentario", NONE: "Sin marca ni coincidencia" };
 const money = (value: number, currency: string) => new Intl.NumberFormat("es-AR", { style: "currency", currency: currency || "ARS" }).format(value);
@@ -74,8 +75,8 @@ export function MendelIntraCrossing() {
   const [status, setStatus] = useState("");
   function downloadExcel() {
     try {
-      const header = ["Estado en Intra", "Cómo se clasificó", "Factura en Intra", "Estado del analista", "Comentario del analista", "Fecha", "Persona", "Comercio", "Presupuesto", "N° factura", "Importe", "Moneda", "Comentario de Mendel", "Observación de FNET", "Renglones en Intra", "Descargados en Intra", "ID Mendel"];
-      const lines = shown.map(row => [labels[row.state], row.reason ?? sourceLabels[row.source], row.intraInvoice?.invoice ?? "", row.intraInvoice?.analystStatus ?? "", row.intraInvoice?.analystComment ?? "", day(row.date), row.user ?? "", row.merchant ?? "", row.budget ?? "", row.invoice ?? "", String(row.amount), row.currency, row.comment ?? "", row.observation ?? "", String(row.lines), String(row.downloaded), row.transactionId]);
+      const header = ["Estado en Intra", "Cómo se clasificó", "Factura en Intra", "Estado del analista", "Comentario del analista", "Fecha", "Persona", "Comercio", "Presupuesto", "N° factura", "Importe", "Moneda", "Comentario de Mendel", "Observación de FNET", "Renglones en Intra", "Descargados en Intra", "Cargada (tu marca)", "Descargada (tu marca)", "ID Mendel"];
+      const lines = shown.map(row => [labels[row.state], row.reason ?? sourceLabels[row.source], row.intraInvoice?.invoice ?? "", row.intraInvoice?.analystStatus ?? "", row.intraInvoice?.analystComment ?? "", day(row.date), row.user ?? "", row.merchant ?? "", row.budget ?? "", row.invoice ?? "", String(row.amount), row.currency, row.comment ?? "", row.observation ?? "", String(row.lines), String(row.downloaded), mark(row.manualUploaded), mark(row.manualDownloaded), row.transactionId]);
       const blob = new Blob([new Uint8Array(purchaseControlWorkbook([header, ...lines]))], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
       const url = URL.createObjectURL(blob), link = document.createElement("a");
       link.href = url; link.download = `Cruce-Mendel-Intra-${(range.from || data?.from || "inicio")}_${(range.to || "hoy")}-${filter}.xlsx`;
@@ -88,7 +89,7 @@ export function MendelIntraCrossing() {
     <header className="mendel-header">
       <Link className="mendel-back" href="/compras"><ArrowLeft size={17} /> Volver a compras</Link>
       <div className="mendel-title-row"><div><p className="eyebrow">Compras · Mendel vs Intra</p><h1>Facturas pendientes de subir a Intra</h1>
-        <p className="mendel-subtitle">Cada gasto CIVIL y COMBUSTIBLE de Mendel desde el {data ? day(data.from) : "01/09/2026"}, cruzado por número de factura con lo que ya está en Intra.</p></div></div>
+        <p className="mendel-subtitle">Cada gasto CIVIL y COMBUSTIBLE (solo BIM y grupo electrógeno) de Mendel desde el {data ? day(data.from) : "01/09/2026"}, cruzado por número de factura con lo que ya está en Intra.</p></div></div>
     </header>
     {error && <p className="mendel-message error" role="alert">{error}</p>}
     {data && !data.intra.listing && !data.intra.usage && !data.intra.invoices && <p className="mendel-message error" role="alert">Todavía no se importó el Listado de transacciones de Intra. Sin eso todo figura como no subido.</p>}
@@ -96,7 +97,7 @@ export function MendelIntraCrossing() {
     <section className="mendel-metrics" aria-label="Resumen del cruce">
       <button type="button" className={`mendel-metric-action ${filter === "NOT_UPLOADED" ? "selected" : ""}`} onClick={() => setFilter("NOT_UPLOADED")}><span>Falta subir a Intra</span><strong>{data ? count("NOT_UPLOADED") : "—"}</strong><small>{data ? money(pendingAmount, "ARS") : ""}</small></button>
       <button type="button" className={`mendel-metric-action ${filter === "NO_INVOICE" ? "selected" : ""}`} onClick={() => setFilter("NO_INVOICE")}><span>Sin n° de factura en Mendel</span><strong>{data ? count("NO_INVOICE") : "—"}</strong><small>No se pueden cruzar todavía</small></button>
-      <button type="button" className={`mendel-metric-action ${filter === "INCLUDED" ? "selected" : ""}`} onClick={() => setFilter("INCLUDED")}><span>Insumos incluidos</span><strong>{data ? count("INCLUDED") : "—"}</strong><small>No se suben a Intra</small></button>
+      <button type="button" className={`mendel-metric-action ${filter === "INCLUDED" ? "selected" : ""}`} onClick={() => setFilter("INCLUDED")}><span>No se suben</span><strong>{data ? count("INCLUDED") : "—"}</strong><small>Incluidos, herramientas y descuentos</small></button>
       <button type="button" className={`mendel-metric-action ${filter === "UPLOADED" ? "selected" : ""}`} onClick={() => setFilter("UPLOADED")}><span>Ya subidas</span><strong>{data ? count("UPLOADED") : "—"}</strong><small>La factura figura en Intra</small></button>
       <button type="button" className={`mendel-metric-action ${filter === "ALL" ? "selected" : ""}`} onClick={() => setFilter("ALL")}><span>Todas</span><strong>{data?.rows.length ?? "—"}</strong><small>CIVIL y COMBUSTIBLE</small></button>
     </section>
@@ -110,7 +111,7 @@ export function MendelIntraCrossing() {
         <colgroup><col style={{ width: 170 }} /><col style={{ width: 82 }} /><col style={{ width: 150 }} /><col style={{ width: 170 }} /><col style={{ width: 100 }} /><col style={{ width: 120 }} /><col style={{ width: 110 }} /><col /></colgroup>
         <thead><tr><th>Estado en Intra</th><th>Fecha</th><th>Persona</th><th>Comercio</th><th>Presupuesto</th><th>N° factura</th><th className={x.num}>Importe</th><th>Comentario de Mendel y observación</th></tr></thead><tbody>
         {shown.map(row => <tr key={row.transactionId} className={tone[row.state]}>
-          <td><span className={x.badge}>{labels[row.state]}</span>{row.reason && <span className={x.detail}>{row.reason}</span>}{row.intraInvoice && <span className={x.detail}>{row.intraInvoice.invoice} · {row.intraInvoice.region}/{row.intraInvoice.zone}/{row.intraInvoice.subZone} · Analista: {row.intraInvoice.analystStatus || "sin revisar"}{row.intraInvoice.analystComment ? " · " + row.intraInvoice.analystComment : ""}</span>}{row.state === "UPLOADED" && row.lines > 0 && <span className={x.detail}>{row.lines} renglones · {row.downloaded} descargados{row.rejected ? ` · ${row.rejected} rechazados` : ""}</span>}</td>
+          <td><span className={x.badge}>{labels[row.state]}</span>{(row.manualUploaded != null || row.manualDownloaded != null) && <span className={x.detail}>Tu marca · cargada: {mark(row.manualUploaded)} · descargada: {mark(row.manualDownloaded)}</span>}{row.reason && <span className={x.detail}>{row.reason}</span>}{row.intraInvoice && <span className={x.detail}>{row.intraInvoice.invoice} · {row.intraInvoice.region}/{row.intraInvoice.zone}/{row.intraInvoice.subZone} · Analista: {row.intraInvoice.analystStatus || "sin revisar"}{row.intraInvoice.analystComment ? " · " + row.intraInvoice.analystComment : ""}</span>}{row.state === "UPLOADED" && row.lines > 0 && <span className={x.detail}>{row.lines} renglones · {row.downloaded} descargados{row.rejected ? ` · ${row.rejected} rechazados` : ""}</span>}</td>
           <td>{day(row.date)}</td><td>{row.user ?? "—"}</td><td>{row.merchant ?? "—"}</td><td>{row.budget ?? "—"}</td><td>{row.invoice ?? "—"}</td><td className={x.num}>{money(row.amount, row.currency)}</td><td className={x.comment}>{row.comment || "Sin comentario"}{row.observation && <span className={x.detail}><strong>Tu observación:</strong> {row.observation}</span>}</td></tr>)}
         {data && !shown.length && <tr><td colSpan={8}>Nada para mostrar con este filtro.</td></tr>}
       </tbody></table></div>
