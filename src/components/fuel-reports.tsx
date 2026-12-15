@@ -344,15 +344,6 @@ export function FuelReports({ userName, role }: { userName: string; role: string
     return () => { active = false; };
   }, [query, requestKey]);
   const counts = useMemo(() => ({ total: data.rows.length, liters: data.rows.reduce((n, r) => n + (r.status === 'ANULADA' ? 0 : r.liters), 0), observed: data.rows.filter(r => r.status === 'OBSERVADA').length, km: data.rows.filter(r => r.kmWarning).length }), [data.rows]);
-  const [search, setSearch] = useState('');
-  const visibleRows = useMemo(() => {
-    const terms = search.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    if (!terms.length) return data.rows;
-    return data.rows.filter(r => {
-      const haystack = [r.station, r.ticketNumber, r.sytexForm, r.siteCode, r.siteName, r.vehiclePlate, r.reporter, r.zone, r.subZone, r.notes, r.paymentNote].filter(Boolean).join(' ').toLowerCase();
-      return terms.every(w => haystack.includes(w));
-    });
-  }, [data.rows, search]);
   const observedMine = technician ? data.rows.filter(r => r.status === 'OBSERVADA').length : 0;
   async function logout() { await fetch('/api/auth/logout', { method: 'POST' }).catch(() => undefined); window.location.href = '/'; }
 
@@ -378,7 +369,6 @@ export function FuelReports({ userName, role }: { userName: string; role: string
         <label>Estado<select value={filters.estado} onChange={e => setFilters(f => ({ ...f, estado: e.target.value }))}><option value="PENDIENTE">Pendientes</option><option value="OBSERVADA">Observadas</option><option value="OK">Revisadas OK</option><option value="ANULADA">Anuladas</option><option value="TODAS">Todas</option></select></label>
         <label>Zona<select value={filters.zona} onChange={e => setFilters(f => ({ ...f, zona: e.target.value, subzona: '' }))}><option value="">Todas</option>{data.zones.map(z => <option key={z} value={z}>{z}</option>)}</select></label>
         {filters.zona && <SubZoneSelect subZones={data.subZones} zone={filters.zona} value={filters.subzona} emptyLabel="Todas" onChange={subzona => setFilters(f => ({ ...f, subzona }))} />}
-        <label>Buscar<input type="search" value={search} onChange={e => setSearch(e.target.value)} placeholder="N° de factura o ticket, sitio, patente, técnico, estación…" /></label>
         <div className={s.dateFilter}><DateRangeFilter label="Fecha de carga" hint="Elegí un día, un rango o un mes" /></div>
         <button onClick={load} disabled={loading}><RefreshCw size={15} /> Actualizar</button>
       </div></section>
@@ -387,7 +377,7 @@ export function FuelReports({ userName, role }: { userName: string; role: string
         <div><span>Observadas</span><strong>{counts.observed}</strong></div><div><span>Km para revisar</span><strong>{counts.km}</strong></div>
       </div>
       {data.balances && <SiteBalances balances={data.balances} />}
-      <section className={s.cards}>{loading ? <p className={s.empty}>Cargando…</p> : visibleRows.length ? visibleRows.map(r => <LoadCard key={r.id} row={r} reviewer={data.canReview} mine={false} onChange={load} />) : <p className={s.empty}>{search.trim() && data.rows.length ? 'Ninguna carga coincide con la búsqueda.' : 'No hay cargas con estos filtros.'}</p>}</section>
+      <section className={s.cards}>{loading ? <p className={s.empty}>Cargando…</p> : data.rows.length ? data.rows.map(r => <LoadCard key={r.id} row={r} reviewer={data.canReview} mine={false} onChange={load} />) : <p className={s.empty}>No hay cargas con estos filtros.</p>}</section>
     </>}
     {tab === 'reporte' && !technician && <WeeklyReport key={reportWeek} initialWeek={reportWeek} />}
     {tab === 'tecnicos' && role === 'ADMIN' && <TechnicianAccounts zones={data.zones} subZones={data.subZones} />}
