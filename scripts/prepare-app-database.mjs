@@ -37,10 +37,11 @@ const ownedMigrations = [
   "20261212_add_guard_calendar",
   "20261212_add_visit_planning",
   formReviewMigration,
+  "20261218_add_site_pendings",
 ];
 const ownedTables = new Set([
   "fnet_audit_people", "fnet_audit_records", "fnet_audit_files",
-  "fnet_fuel_technicians", "fnet_fuel_reports", "fnet_fuel_report_files", "fnet_fuel_report_events",
+  "fnet_fuel_technicians", "fnet_fuel_reports", "fnet_fuel_report_files", "fnet_fuel_report_events", "fnet_site_pendings",
   "ops_guard_crews", "ops_guard_crew_changes", "ops_guard_days",
   "fnet_mendel_zone_expenses", "fnet_mendel_zone_access", "fnet_mendel_zone_decisions",
   "task_assignments", "task_assignment_history", "app_users", "app_sessions",

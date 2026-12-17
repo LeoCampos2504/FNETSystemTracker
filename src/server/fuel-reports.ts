@@ -25,7 +25,7 @@ export async function canReview(db: FuelDb, user: User) {
   const ctic = await db.query('SELECT 1 FROM ops_ctic_users WHERE user_id=$1::uuid', [user.id]);
   return !ctic.length;
 }
-async function assertReporter(db: FuelDb, user: User) {
+export async function assertReporter(db: FuelDb, user: User) {
   assertActive(user);
   if (user.role === 'TECHNICIAN') {
     const [tech] = await db.query<{ zone: string }>('SELECT zone FROM fnet_fuel_technicians WHERE user_id=$1::uuid', [user.id]);

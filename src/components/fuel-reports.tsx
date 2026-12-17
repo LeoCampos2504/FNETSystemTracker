@@ -4,6 +4,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { ArrowLeft, Camera, CheckCircle2, Fuel, ImagePlus, LogOut, RefreshCw, Send, Truck, UserPlus, X, Zap, Package } from 'lucide-react';
 import { FUEL_PAYMENTS, FUEL_TYPES, fuelOperationLabels, fuelPaymentLabels, fuelStatusLabels, fuelTypeLabels, type FuelReportRow, type FuelStatus, type SiteFuelBalance, type WeeklyFuelReport, FUEL_REMAINDER_DAYS, FUEL_REMAINDER_TOLERANCE } from '@/lib/fuel-reports';
 import { DateRangeFilter, useDateRange } from './screen-filters';
+import { PendingAlerts, SitePendings } from './site-pendings';
+import type { SitePendingList } from '@/lib/site-pendings';
 import s from './fuel-reports.module.css';
 
 const messages: Record<string, string> = {
@@ -325,7 +327,7 @@ function SiteBalances({ balances }: { balances: SiteFuelBalance[] }) {
 }
 export function FuelReports({ userName, role }: { userName: string; role: string }) {
   const technician = role === 'TECHNICIAN';
-  const [tab, setTab] = useState<'cargar' | 'mias' | 'bandeja' | 'reporte' | 'tecnicos'>(technician ? 'cargar' : 'bandeja');
+  const [tab, setTab] = useState<'cargar' | 'mias' | 'pendientes' | 'bandeja' | 'reporte' | 'tecnicos'>(technician ? 'cargar' : 'bandeja');
   // The weekly report of last week is announced once, until it is opened.
   const [lastWeek] = useState(() => mondayOf(dayIso(new Date()), -1));
   const [reportWeek, setReportWeek] = useState(lastWeek);
@@ -343,6 +345,16 @@ export function FuelReports({ userName, role }: { userName: string; role: string
     call<ListResponse>(`/api/cargas${query}`).then(r => { if (active) { setData(r); setError(''); } }).catch(err => { if (active) setError((err as Error).message); }).finally(() => { if (active) setLoaded(requestKey); });
     return () => { active = false; };
   }, [query, requestKey]);
+  // Pendings written down per site, with the warnings for sites that have a new form.
+  const [pend, setPend] = useState<SitePendingList>({ rows: [], alerts: [], zones: [] });
+  const [pendFilter, setPendFilter] = useState('ABIERTOS'), [pendZone, setPendZone] = useState(''), [pendRevision, setPendRevision] = useState(0), [pendLoaded, setPendLoaded] = useState('');
+  const pendQuery = `?${new URLSearchParams({ estado: pendFilter, ...(pendZone ? { zona: pendZone } : {}) }).toString()}`, pendKey = `${pendQuery}#${pendRevision}`;
+  const reloadPend = useCallback(() => setPendRevision(v => v + 1), []);
+  useEffect(() => {
+    let active = true;
+    call<SitePendingList>(`/api/cargas/pendientes${pendQuery}`).then(r => { if (active) setPend(r); }).catch(() => undefined).finally(() => { if (active) setPendLoaded(pendKey); });
+    return () => { active = false; };
+  }, [pendQuery, pendKey]);
   const counts = useMemo(() => ({ total: data.rows.length, liters: data.rows.reduce((n, r) => n + (r.status === 'ANULADA' ? 0 : r.liters), 0), observed: data.rows.filter(r => r.status === 'OBSERVADA').length, km: data.rows.filter(r => r.kmWarning).length }), [data.rows]);
   const observedMine = technician ? data.rows.filter(r => r.status === 'OBSERVADA').length : 0;
   async function logout() { await fetch('/api/auth/logout', { method: 'POST' }).catch(() => undefined); window.location.href = '/'; }
@@ -355,6 +367,7 @@ export function FuelReports({ userName, role }: { userName: string; role: string
     <header className={s.heading}><span className={s.heroIcon}><Fuel size={24} /></span><div><p className={s.eyebrow}>Control de combustible</p><h1>Cargas de combustible</h1><p>{technician ? 'Registrá cada carga con la foto del ticket. Coordinación la revisa desde acá.' : 'Cargas informadas por los técnicos: revisá la foto y marcá OK u Observar.'}</p></div></header>
     <nav className={s.tabs}>
       {(technician || data.canReview) && <button aria-pressed={tab === 'cargar'} onClick={() => setTab('cargar')}>Registrar carga</button>}
+      <button aria-pressed={tab === 'pendientes'} onClick={() => setTab('pendientes')}>Pendientes de sitios{pend.alerts.length ? ` · ${pend.alerts.length} aviso${pend.alerts.length > 1 ? 's' : ''}` : ''}</button>
       {technician && <button aria-pressed={tab === 'mias'} onClick={() => setTab('mias')}>Mis cargas{observedMine ? ` · ${observedMine} observada${observedMine > 1 ? 's' : ''}` : ''}</button>}
       {!technician && <button aria-pressed={tab === 'bandeja'} onClick={() => setTab('bandeja')}>Bandeja de revisión</button>}
       {!technician && <button aria-pressed={tab === 'reporte'} onClick={() => openReport(reportWeek)}>Reporte semanal</button>}
@@ -362,6 +375,8 @@ export function FuelReports({ userName, role }: { userName: string; role: string
     </nav>
     {error && <div className={s.error}>{error}</div>}
     {!technician && seenWeek !== lastWeek && tab !== 'reporte' && <div className={s.notice} role="status"><CheckCircle2 size={14} /> Ya está el reporte semanal de cargas (semana del {lastWeek.slice(8, 10)}/{lastWeek.slice(5, 7)}): cuánto cargó cada zona, dónde se usó y cuánto queda en stock. <button type="button" className={s.linkButton} onClick={() => openReport(lastWeek)}>Ver reporte</button></div>}
+    {tab !== 'pendientes' && <PendingAlerts alerts={pend.alerts} compact />}
+    {tab === 'pendientes' && <SitePendings data={pend} zones={data.zones} ownZone={data.ownZone} technician={technician} loading={pendLoaded !== pendKey} filter={pendFilter} setFilter={setPendFilter} zoneFilter={pendZone} setZoneFilter={setPendZone} onChange={reloadPend} />}
     {tab === 'cargar' && <LoadForm userName={userName} key={`${data.ownZone}|${data.ownSubZone}`} zones={data.zones} subZones={data.subZones} ownZone={data.ownZone} ownSubZone={data.ownSubZone} onSaved={load} />}
     {tab === 'mias' && <section className={s.cards}>{loading ? <p className={s.empty}>Cargando…</p> : data.rows.length ? data.rows.map(r => <LoadCard key={r.id} row={r} reviewer={false} mine onChange={load} />) : <p className={s.empty}>Todavía no registraste cargas.</p>}</section>}
     {tab === 'bandeja' && <>

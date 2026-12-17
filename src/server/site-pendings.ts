@@ -1,0 +1,103 @@
+import { randomUUID } from 'node:crypto';
+import type { User } from '@/contracts';
+import { normalizeSiteCode } from '@/lib/fuel-reports';
+import { formIsOpen, siteKeys, sitePendingInputSchema, sitePendingResolveSchema, type SitePendingAlert, type SitePendingList, type SitePendingRow, type SitePendingStatus } from '@/lib/site-pendings';
+import { assertReporter, canReview, FuelReportError, siteOfForm, type FuelDb } from './fuel-reports';
+
+type Db = {
+  id: string; site_code: string; site_name: string; zone: string; form_code: string | null; description: string; status: SitePendingStatus;
+  reporter_id: string; reporter_name: string; created_at: string | Date; resolved_at: string | Date | null; resolver_name: string | null; resolution_note: string;
+};
+const iso = (v: string | Date | null) => (v ? new Date(v).toISOString() : null);
+
+async function technicianZone(db: FuelDb, user: User) {
+  const [tech] = await db.query<{ zone: string }>('SELECT zone FROM fnet_fuel_technicians WHERE user_id=$1::uuid', [user.id]);
+  return tech?.zone ?? '';
+}
+
+export async function createSitePending(db: FuelDb, user: User, raw: unknown) {
+  await assertReporter(db, user);
+  const input = sitePendingInputSchema.parse(raw);
+  let siteCode = normalizeSiteCode(input.siteCode), siteName = input.siteName;
+  if (!siteName) {
+    const [row] = await db.query<{ site_name: string }>(`SELECT site_name FROM sytex_site_answers WHERE site_code=$1 AND site_name<>'' LIMIT 1`, [siteCode]);
+    siteName = row?.site_name ?? '';
+    if (!siteName && input.formCode) siteName = (await siteOfForm(db, input.formCode))?.siteName ?? '';
+  }
+  const zone = user.role === 'TECHNICIAN' ? await technicianZone(db, user) : input.zone;
+  siteCode = siteCode.slice(0, 40);
+  const id = randomUUID();
+  await db.query(`INSERT INTO fnet_site_pendings (id, reporter_id, zone, site_code, site_name, form_code, description) VALUES ($1::uuid,$2::uuid,$3,$4,$5,$6,$7)`,
+    [id, user.id, zone, siteCode, siteName, input.formCode || null, input.description]);
+  return { id };
+}
+
+export async function updateSitePending(db: FuelDb, user: User, raw: unknown) {
+  if (!user.active) throw new FuelReportError('FORBIDDEN', 403);
+  const input = sitePendingResolveSchema.parse(raw);
+  const [row] = await db.query<{ reporter_id: string }>('SELECT reporter_id FROM fnet_site_pendings WHERE id=$1::uuid', [input.id]);
+  if (!row) throw new FuelReportError('NOT_FOUND', 404);
+  if (row.reporter_id !== user.id && !(await canReview(db, user))) throw new FuelReportError('FORBIDDEN', 403);
+  const open = input.status === 'ABIERTO';
+  await db.query(`UPDATE fnet_site_pendings SET status=$2, resolution_note=$3, resolved_by=$4::uuid, resolved_at=${open ? 'NULL' : 'CURRENT_TIMESTAMP'}, updated_at=CURRENT_TIMESTAMP WHERE id=$1::uuid`,
+    [input.id, input.status, open ? '' : input.note, open ? null : user.id]);
+  return { id: input.id };
+}
+
+type FormRow = { codigo: string; nombre: string | null; sitios: string | null; estado: string | null; fecha_plan: string | Date | null; asignado: string | null };
+
+export async function listSitePendings(db: FuelDb, user: User, filters: { zone?: string; status?: string } = {}): Promise<SitePendingList> {
+  if (!user.active) throw new FuelReportError('FORBIDDEN', 403);
+  const reviewer = user.role !== 'TECHNICIAN' && await canReview(db, user);
+  const ownZone = user.role === 'TECHNICIAN' ? await technicianZone(db, user) : '';
+  const values: unknown[] = [];
+  const where: string[] = [];
+  if (ownZone) { values.push(ownZone); where.push(`p.zone=$${values.length}`); }
+  else if (filters.zone) { values.push(filters.zone); where.push(`p.zone=$${values.length}`); }
+  // Resolved ones stay visible for a month; open ones always.
+  if (filters.status === 'TODOS') where.push(`(p.status='ABIERTO' OR p.updated_at > CURRENT_TIMESTAMP - INTERVAL '60 days')`);
+  else if (filters.status === 'CERRADOS') where.push(`p.status<>'ABIERTO' AND p.updated_at > CURRENT_TIMESTAMP - INTERVAL '60 days'`);
+  else where.push(`p.status='ABIERTO'`);
+  const found = await db.query<Db>(`SELECT p.id, p.site_code, p.site_name, p.zone, p.form_code, p.description, p.status, p.reporter_id, rep.name AS reporter_name, p.created_at, p.resolved_at, res.name AS resolver_name, p.resolution_note
+    FROM fnet_site_pendings p JOIN app_users rep ON rep.id=p.reporter_id LEFT JOIN app_users res ON res.id=p.resolved_by
+    WHERE ${where.join(' AND ')} ORDER BY (p.status='ABIERTO') DESC, p.created_at DESC LIMIT 400`, values);
+  const rows: SitePendingRow[] = found.map(r => ({
+    id: r.id, siteCode: r.site_code, siteName: r.site_name, zone: r.zone, formCode: r.form_code, description: r.description, status: r.status,
+    reporterName: r.reporter_name, createdAt: iso(r.created_at)!, resolvedAt: iso(r.resolved_at), resolvedByName: r.resolver_name, resolutionNote: r.resolution_note,
+    canManage: reviewer || r.reporter_id === user.id,
+  }));
+  const zones = reviewer ? (await db.query<{ zone: string }>(`SELECT DISTINCT zone FROM fnet_site_pendings WHERE zone<>'' ORDER BY zone`)).map(z => z.zone) : [];
+  return { rows, alerts: await alertsFor(db, rows.filter(r => r.status === 'ABIERTO')), zones };
+}
+
+/**
+ * For every site with open pendings, the Sytex forms (preventive or corrective) planned from the month the pending was written
+ * that are not closed yet: that is the moment the technician has to be reminded.
+ */
+export async function alertsFor(db: FuelDb, open: SitePendingRow[]): Promise<SitePendingAlert[]> {
+  if (!open.length) return [];
+  const bySite = new Map<string, SitePendingRow[]>();
+  for (const p of open) { const k = normalizeSiteCode(p.siteCode); bySite.set(k, [...(bySite.get(k) ?? []), p]); }
+  const oldest = open.reduce((min, p) => (p.createdAt < min ? p.createdAt : min), open[0].createdAt);
+  const forms = await db.query<FormRow>(`SELECT codigo, nombre, codigos_sitios_afectados AS sitios, estado, fecha_plan, asignado_a AS asignado FROM preventivos
+      WHERE fecha_plan >= date_trunc('month', $1::timestamptz) AND codigos_sitios_afectados IS NOT NULL
+    UNION ALL SELECT codigo, nombre, codigos_sitios_afectados, estado, fecha_plan, asignado_a FROM correctivos
+      WHERE fecha_plan >= date_trunc('month', $1::timestamptz) AND codigos_sitios_afectados IS NOT NULL
+    ORDER BY fecha_plan LIMIT 3000`, [oldest]);
+  const alerts: SitePendingAlert[] = [];
+  const seen = new Set<string>();
+  for (const f of forms) {
+    if (!formIsOpen(f.estado)) continue;
+    for (const key of siteKeys(f.sitios)) {
+      const pendings = (bySite.get(key) ?? []).filter(p => p.formCode !== f.codigo && (!f.fecha_plan || new Date(f.fecha_plan) >= monthStart(p.createdAt)));
+      if (!pendings.length || seen.has(f.codigo + key)) continue;
+      seen.add(f.codigo + key);
+      alerts.push({
+        siteCode: pendings[0].siteCode, siteName: pendings[0].siteName, formCode: f.codigo, formName: f.nombre ?? '', planDate: f.fecha_plan ? new Date(f.fecha_plan).toISOString() : null,
+        technicians: f.asignado ?? '', pendings: pendings.map(p => ({ id: p.id, description: p.description, createdAt: p.createdAt, reporterName: p.reporterName })),
+      });
+    }
+  }
+  return alerts.slice(0, 200);
+}
+const monthStart = (value: string) => { const d = new Date(value); return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1)); };
