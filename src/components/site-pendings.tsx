@@ -1,5 +1,5 @@
 'use client';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, CheckCircle2, ClipboardList, RotateCcw, Send, Trash2 } from 'lucide-react';
 import { sitePendingStatusLabels, type SitePendingAlert, type SitePendingList, type SitePendingRow } from '@/lib/site-pendings';
 import s from './fuel-reports.module.css';
@@ -60,6 +60,19 @@ export function SitePendings({ data, zones, ownZone, technician, loading, filter
 }) {
   const [form, setForm] = useState({ siteCode: '', siteName: '', formCode: '', description: '', zone: ownZone });
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [saved, setSaved] = useState(false);
+  const autoName = useRef('');
+  // While the code is typed, look the site name up (it is filled only if the person did not write a name).
+  useEffect(() => {
+    const code = form.siteCode.trim();
+    if (code.length < 3) return;
+    const timer = setTimeout(() => {
+      fetch(`/api/cargas/pendientes?sitio=${encodeURIComponent(code)}`, { cache: 'no-store' }).then(r => (r.ok ? r.json() : null)).then(r => {
+        const name: string = r?.siteName ?? '';
+        setForm(f => (f.siteCode.trim() === code && (f.siteName === '' || f.siteName === autoName.current) ? (autoName.current = name, { ...f, siteName: name }) : f));
+      }).catch(() => undefined);
+    }, 400);
+    return () => clearTimeout(timer);
+  }, [form.siteCode]);
   const set = (key: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => setForm(f => ({ ...f, [key]: e.target.value }));
   async function submit(e: React.FormEvent) {
     e.preventDefault(); setBusy(true); setError(''); setSaved(false);
@@ -74,7 +87,7 @@ export function SitePendings({ data, zones, ownZone, technician, loading, filter
       <p className={s.hint}>Lo que quedó sin hacer en un sitio (material que falta, trabajo para otra visita). Cuando salga un formulario nuevo de ese sitio, la app avisa.</p>
       <div className={s.grid}>
         <label>Código del sitio<input value={form.siteCode} onChange={set('siteCode')} required maxLength={40} placeholder="Ej.: JU053" /></label>
-        <label>Nombre del sitio <small>Opcional: se completa solo si la app lo conoce</small><input value={form.siteName} onChange={set('siteName')} maxLength={160} /></label>
+        <label>Nombre del sitio <small>Se completa solo al escribir el código, si la app conoce el sitio</small><input value={form.siteName} onChange={set('siteName')} maxLength={160} /></label>
         <label>Formulario donde quedó <small>Opcional, ej. FO-26-123456</small><input value={form.formCode} onChange={set('formCode')} maxLength={16} /></label>
         {!technician && <label>Zona<select value={form.zone} onChange={set('zone')}><option value="">Sin zona</option>{allZones.map(z => <option key={z} value={z}>{z}</option>)}</select></label>}
         <label className={s.full}>Qué quedó pendiente<textarea value={form.description} onChange={set('description')} required minLength={3} maxLength={1000} rows={3} placeholder="Ej.: Pintura gris plomo para TCA; espuma para entry port" /></label>

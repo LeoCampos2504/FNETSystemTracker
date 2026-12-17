@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { getPrismaClient } from '@/server/prisma';
 import { hasAllowedRequestOrigin } from '@/server/request-origin';
 import { FuelReportError } from '@/server/fuel-reports';
-import { createSitePending, listSitePendings, updateSitePending } from '@/server/site-pendings';
+import { createSitePending, listSitePendings, siteNameOf, updateSitePending } from '@/server/site-pendings';
 import { fuelFailure, fuelHeaders, fuelRunner, requireFuelSession } from '@/server/fuel-report-http';
 export const dynamic = 'force-dynamic';
 
@@ -11,6 +11,8 @@ export async function GET(request: Request) {
   try {
     const session = await requireFuelSession(); if (!session.ok) return session.response;
     const params = new URL(request.url).searchParams;
+    const site = params.get('sitio');
+    if (site !== null) return NextResponse.json({ siteName: await siteNameOf(fuelRunner(getPrismaClient()), site.trim().slice(0, 40)) }, { headers: fuelHeaders });
     return NextResponse.json(await listSitePendings(fuelRunner(getPrismaClient()), session.user, { zone: params.get('zona') ?? undefined, status: params.get('estado') ?? undefined }), { headers: fuelHeaders });
   } catch (e) { return fuelFailure(e); }
 }

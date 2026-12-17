@@ -15,13 +15,25 @@ async function technicianZone(db: FuelDb, user: User) {
   return tech?.zone ?? '';
 }
 
+/** Name of a site from what Sytex already told the app (ST00078 = ST078 = ST78). */
+export async function siteNameOf(db: FuelDb, code: string) {
+  const m = /^([A-Z]+)0*(\d+)$/.exec(code.toUpperCase().replace(/\s+/g, ''));
+  if (!m) return '';
+  const key = m[1] + String(Number(m[2]));
+  const [row] = await db.query<{ site_name: string }>(`SELECT site_name FROM (
+      SELECT site_code, site_name, 1 AS rank FROM sytex_supply_form_contexts WHERE site_name<>''
+      UNION ALL SELECT site_code, site_name, 2 FROM sytex_site_answers WHERE site_name<>''
+      UNION ALL SELECT codigo_sitio, nombre_sitio, 3 FROM pendientes_visita WHERE COALESCE(nombre_sitio,'')<>'') s
+    WHERE regexp_replace(upper(site_code), '^([A-Z]+)0*([0-9]+)$', '\\1\\2') = $1 ORDER BY rank LIMIT 1`, [key]);
+  return row?.site_name ?? '';
+}
+
 export async function createSitePending(db: FuelDb, user: User, raw: unknown) {
   await assertReporter(db, user);
   const input = sitePendingInputSchema.parse(raw);
   let siteCode = normalizeSiteCode(input.siteCode), siteName = input.siteName;
   if (!siteName) {
-    const [row] = await db.query<{ site_name: string }>(`SELECT site_name FROM sytex_site_answers WHERE site_code=$1 AND site_name<>'' LIMIT 1`, [siteCode]);
-    siteName = row?.site_name ?? '';
+    siteName = await siteNameOf(db, siteCode);
     if (!siteName && input.formCode) siteName = (await siteOfForm(db, input.formCode))?.siteName ?? '';
   }
   const zone = user.role === 'TECHNICIAN' ? await technicianZone(db, user) : input.zone;
