@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { User } from '@/contracts';
 import { normalizeSiteCode } from '@/lib/fuel-reports';
 import { formIsOpen, siteKeys, sitePendingInputSchema, sitePendingResolveSchema, type SitePendingAlert, type SitePendingList, type SitePendingRow, type SitePendingStatus } from '@/lib/site-pendings';
-import { assertReporter, canReview, FuelReportError, siteOfForm, type FuelDb } from './fuel-reports';
+import { assertReporter, canReview, FuelReportError, siteOfForm, zoneOfProject, type FuelDb } from './fuel-reports';
 
 type Db = {
   id: string; site_code: string; site_name: string; zone: string; form_code: string | null; description: string; status: SitePendingStatus;
@@ -44,8 +44,6 @@ export async function updateSitePending(db: FuelDb, user: User, raw: unknown) {
   return { id: input.id };
 }
 
-type FormRow = { codigo: string; nombre: string | null; sitios: string | null; estado: string | null; fecha_plan: string | Date | null; asignado: string | null };
-
 export async function listSitePendings(db: FuelDb, user: User, filters: { zone?: string; status?: string } = {}): Promise<SitePendingList> {
   if (!user.active) throw new FuelReportError('FORBIDDEN', 403);
   const reviewer = user.role !== 'TECHNICIAN' && await canReview(db, user);
@@ -67,34 +65,55 @@ export async function listSitePendings(db: FuelDb, user: User, filters: { zone?:
     canManage: reviewer || r.reporter_id === user.id,
   }));
   const zones = reviewer ? (await db.query<{ zone: string }>(`SELECT DISTINCT zone FROM fnet_site_pendings WHERE zone<>'' ORDER BY zone`)).map(z => z.zone) : [];
-  return { rows, alerts: await alertsFor(db, rows.filter(r => r.status === 'ABIERTO')), zones };
+  const alertZone = ownZone || filters.zone || '';
+  return { rows, alerts: await alertsFor(db, rows.filter(r => r.status === 'ABIERTO'), alertZone), zones };
+}
+
+type FormRow = { codigo: string; nombre: string | null; sitios: string | null; estado: string | null; fecha_plan: string | Date | null; asignado: string | null; proyecto: string | null };
+type SytexPending = { id: string | number; formulario: string; codigo_sitio: string; nombre_sitio: string | null; pregunta: string | null; respuesta: string | null; comentarios: string | null; ultima_edicion_el: string | Date | null; ultima_edicion_por: string | null };
+
+/** What the technician answered in Sytex (question, answer, comment) as one readable line. */
+export function sytexPendingText(p: Pick<SytexPending, 'pregunta' | 'respuesta' | 'comentarios'>) {
+  return [p.pregunta?.trim(), p.respuesta?.trim(), p.comentarios?.trim()].filter(Boolean).join(': ').replace(/: ([^:]*): /, ': $1 — ').slice(0, 400) || 'Pendiente anotado en Sytex';
 }
 
 /**
- * For every site with open pendings, the Sytex forms (preventive or corrective) planned from the month the pending was written
- * that are not closed yet: that is the moment the technician has to be reminded.
+ * For every site with pendings (written in this module or noted in Sytex forms), the Sytex forms (preventive or corrective)
+ * planned from the month the pending was written that are not closed yet: that is the moment to remind the technician.
+ * `zone` limits the warnings to the forms of that zone (technicians see only their own).
  */
-export async function alertsFor(db: FuelDb, open: SitePendingRow[]): Promise<SitePendingAlert[]> {
-  if (!open.length) return [];
-  const bySite = new Map<string, SitePendingRow[]>();
-  for (const p of open) { const k = normalizeSiteCode(p.siteCode); bySite.set(k, [...(bySite.get(k) ?? []), p]); }
-  const oldest = open.reduce((min, p) => (p.createdAt < min ? p.createdAt : min), open[0].createdAt);
-  const forms = await db.query<FormRow>(`SELECT codigo, nombre, codigos_sitios_afectados AS sitios, estado, fecha_plan, asignado_a AS asignado FROM preventivos
+export async function alertsFor(db: FuelDb, open: SitePendingRow[], zone = ''): Promise<SitePendingAlert[]> {
+  const sytex = await db.query<SytexPending>(`SELECT id, formulario, codigo_sitio, nombre_sitio, pregunta, respuesta, comentarios, ultima_edicion_el, ultima_edicion_por
+      FROM pendientes_visita WHERE estado_pendiente='PENDIENTE' AND COALESCE(posible_pendiente, true) AND codigo_sitio IS NOT NULL AND codigo_sitio<>'' LIMIT 5000`).catch(() => [] as SytexPending[]);
+  if (!open.length && !sytex.length) return [];
+  type Item = { id: string; siteCode: string; siteName: string; description: string; createdAt: string; reporterName: string; source: 'APP' | 'SYTEX'; formCode: string | null };
+  const bySite = new Map<string, Item[]>();
+  const add = (item: Item) => { const k = normalizeSiteCode(item.siteCode); bySite.set(k, [...(bySite.get(k) ?? []), item]); };
+  for (const p of open) add({ id: p.id, siteCode: p.siteCode, siteName: p.siteName, description: p.description, createdAt: p.createdAt, reporterName: p.reporterName, source: 'APP', formCode: p.formCode });
+  const longAgo = new Date(Date.now() - 90 * 86400000).toISOString();
+  for (const p of sytex) add({
+    id: 'sytex-' + p.id, siteCode: p.codigo_sitio, siteName: p.nombre_sitio ?? '', description: sytexPendingText(p), source: 'SYTEX', formCode: p.formulario,
+    createdAt: p.ultima_edicion_el ? new Date(p.ultima_edicion_el).toISOString() : longAgo, reporterName: p.ultima_edicion_por ?? 'Sytex',
+  });
+  const all = [...bySite.values()].flat();
+  const oldest = all.reduce((min, p) => (p.createdAt < min ? p.createdAt : min), all[0].createdAt);
+  const forms = await db.query<FormRow>(`SELECT codigo, nombre, codigos_sitios_afectados AS sitios, estado, fecha_plan, asignado_a AS asignado, proyecto FROM preventivos
       WHERE fecha_plan >= date_trunc('month', $1::timestamptz) AND codigos_sitios_afectados IS NOT NULL
-    UNION ALL SELECT codigo, nombre, codigos_sitios_afectados, estado, fecha_plan, asignado_a FROM correctivos
+    UNION ALL SELECT codigo, nombre, codigos_sitios_afectados, estado, fecha_plan, asignado_a, proyecto FROM correctivos
       WHERE fecha_plan >= date_trunc('month', $1::timestamptz) AND codigos_sitios_afectados IS NOT NULL
     ORDER BY fecha_plan LIMIT 3000`, [oldest]);
   const alerts: SitePendingAlert[] = [];
   const seen = new Set<string>();
   for (const f of forms) {
     if (!formIsOpen(f.estado)) continue;
+    if (zone && zoneOfProject(f.proyecto ?? '') !== zone.toUpperCase()) continue;
     for (const key of siteKeys(f.sitios)) {
       const pendings = (bySite.get(key) ?? []).filter(p => p.formCode !== f.codigo && (!f.fecha_plan || new Date(f.fecha_plan) >= monthStart(p.createdAt)));
       if (!pendings.length || seen.has(f.codigo + key)) continue;
       seen.add(f.codigo + key);
       alerts.push({
-        siteCode: pendings[0].siteCode, siteName: pendings[0].siteName, formCode: f.codigo, formName: f.nombre ?? '', planDate: f.fecha_plan ? new Date(f.fecha_plan).toISOString() : null,
-        technicians: f.asignado ?? '', pendings: pendings.map(p => ({ id: p.id, description: p.description, createdAt: p.createdAt, reporterName: p.reporterName })),
+        siteCode: pendings[0].siteCode, siteName: pendings.find(p => p.siteName)?.siteName ?? '', formCode: f.codigo, formName: f.nombre ?? '', planDate: f.fecha_plan ? new Date(f.fecha_plan).toISOString() : null,
+        technicians: f.asignado ?? '', pendings: pendings.map(p => ({ id: p.id, description: p.description, createdAt: p.createdAt, reporterName: p.reporterName, source: p.source, formCode: p.formCode })),
       });
     }
   }

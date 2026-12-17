@@ -31,7 +31,7 @@ export type SitePendingRow = {
 /** A new Sytex form for a site that still has open pendings: the warning shown to technicians and coordinators. */
 export type SitePendingAlert = {
   siteCode: string; siteName: string; formCode: string; formName: string; planDate: string | null; technicians: string;
-  pendings: { id: string; description: string; createdAt: string; reporterName: string }[];
+  pendings: { id: string; description: string; createdAt: string; reporterName: string; source: 'APP' | 'SYTEX'; formCode: string | null }[];
 };
 
 export type SitePendingList = { rows: SitePendingRow[]; alerts: SitePendingAlert[]; zones: string[] };

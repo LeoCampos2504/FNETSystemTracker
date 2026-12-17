@@ -22,7 +22,7 @@ export function PendingAlerts({ alerts, compact }: { alerts: SitePendingAlert[];
     <strong style={{ display: 'flex', alignItems: 'center', gap: 6 }}><AlertTriangle size={15} /> {alerts.length === 1 ? 'Un sitio con formulario nuevo tiene pendientes' : `${alerts.length} formularios nuevos son de sitios con pendientes`}</strong>
     <ul style={{ margin: '8px 0 0', paddingLeft: 18 }}>
       {alerts.slice(0, compact ? 3 : 50).map(a => <li key={a.formCode + a.siteCode}>
-        <b>{a.siteCode}{a.siteName ? ' · ' + a.siteName : ''}</b>: formulario {a.formCode}{a.planDate ? ` (plan ${day(a.planDate)})` : ''}{a.technicians ? ` — ${a.technicians}` : ''}. Quedó pendiente: {a.pendings.map(p => p.description).join(' · ')}
+        <b>{a.siteCode}{a.siteName ? ' · ' + a.siteName : ''}</b>: formulario {a.formCode}{a.planDate ? ` (plan ${day(a.planDate)})` : ''}{a.technicians ? ` — ${a.technicians}` : ''}. Quedó pendiente: {a.pendings.map(p => p.description + (p.source === 'SYTEX' ? ' (anotado en Sytex' + (p.formCode ? ' en ' + p.formCode : '') + ')' : '')).join(' · ')}
       </li>)}
     </ul>
     {compact && alerts.length > 3 && <p style={{ margin: '6px 0 0' }}>Hay {alerts.length - 3} más en la pestaña Pendientes.</p>}

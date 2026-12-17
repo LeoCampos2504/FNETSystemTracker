@@ -7,7 +7,7 @@ const pending = (over: Partial<SitePendingRow> = {}): SitePendingRow => ({
   id: 'p1', siteCode: 'JU053', siteName: 'Sitio 53', zone: 'LS', formCode: 'FO-26-100001', description: 'Pintura gris plomo', status: 'ABIERTO', reporterName: 'Técnico',
   createdAt: '2026-12-10T12:00:00.000Z', resolvedAt: null, resolvedByName: null, resolutionNote: '', canManage: true, ...over,
 });
-const dbWith = (forms: unknown[]): FuelDb => ({ query: async <T,>() => forms as T[] });
+const dbWith = (forms: unknown[], sytex: unknown[] = []): FuelDb => ({ query: async <T,>(sql: string) => (sql.includes('pendientes_visita') ? sytex : forms) as T[] });
 
 describe('site pending alerts', () => {
   it('warns when a new open form of the same site appears', async () => {
@@ -25,7 +25,17 @@ describe('site pending alerts', () => {
     ];
     expect(await alertsFor(dbWith(forms), [pending()])).toEqual([]);
   });
-  it('does nothing without open pendings', async () => {
+  it('also counts the pendings noted in Sytex forms, and limits by zone', async () => {
+    const sytex = [{ id: 7, formulario: 'FO-26-100050', codigo_sitio: 'JU081', nombre_sitio: 'Sitio 81', pregunta: 'Pendientes', respuesta: 'Sí', comentarios: 'Falta pintura TCA', ultima_edicion_el: '2026-12-12T10:00:00Z', ultima_edicion_por: 'Técnico Sytex' }];
+    const forms = [{ codigo: 'FO-27-000020', nombre: 'Preventivo', sitios: 'JU081', estado: 'Abierto', fecha_plan: '2027-01-10T00:00:00Z', asignado: 'Ana', proyecto: 'LS - MPC' }];
+    const alerts = await alertsFor(dbWith(forms, sytex), []);
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0].pendings[0]).toMatchObject({ source: 'SYTEX', formCode: 'FO-26-100050' });
+    expect(alerts[0].pendings[0].description).toContain('Falta pintura TCA');
+    expect(await alertsFor(dbWith(forms, sytex), [], 'NON')).toEqual([]);
+    expect(await alertsFor(dbWith(forms, sytex), [], 'LS')).toHaveLength(1);
+  });
+  it('does nothing without pendings', async () => {
     expect(await alertsFor(dbWith([]), [])).toEqual([]);
   });
 });
