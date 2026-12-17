@@ -97,14 +97,22 @@ export async function alertsFor(db: FuelDb, open: SitePendingRow[], zone = ''): 
   });
   const all = [...bySite.values()].flat();
   const oldest = all.reduce((min, p) => (p.createdAt < min ? p.createdAt : min), all[0].createdAt);
+  // Forms of the n8n tables plus those of the direct Sytex synchronization (newest context and state of each code).
   const forms = await db.query<FormRow>(`SELECT codigo, nombre, codigos_sitios_afectados AS sitios, estado, fecha_plan, asignado_a AS asignado, proyecto FROM preventivos
       WHERE fecha_plan >= date_trunc('month', $1::timestamptz) AND codigos_sitios_afectados IS NOT NULL
     UNION ALL SELECT codigo, nombre, codigos_sitios_afectados, estado, fecha_plan, asignado_a, proyecto FROM correctivos
       WHERE fecha_plan >= date_trunc('month', $1::timestamptz) AND codigos_sitios_afectados IS NOT NULL
-    ORDER BY fecha_plan LIMIT 3000`, [oldest]);
+    UNION ALL SELECT c.code, c.description, c.site_code, st.status, st.plan_date::timestamptz,
+        (SELECT string_agg(t, ', ') FROM jsonb_array_elements_text(c.technicians::jsonb) t), c.project
+      FROM (SELECT DISTINCT ON (x.code) x.* FROM sytex_supply_form_contexts x JOIN sytex_supply_imports i ON i.id=x.import_id ORDER BY x.code, i.imported_at DESC, x.id DESC) c
+      LEFT JOIN (SELECT DISTINCT ON (y.code) y.* FROM sytex_form_states y JOIN sytex_supply_imports j ON j.id=y.import_id ORDER BY y.code, j.imported_at DESC, y.id DESC) st ON st.code=c.code
+      WHERE c.code ~ '^FO-[0-9]{2}-[0-9]{5,6}$' AND c.site_code<>'' AND st.plan_date >= date_trunc('month', $1::timestamptz)
+    ORDER BY fecha_plan LIMIT 4000`, [oldest]);
+  // The same form can be in both sources: keep the first (n8n) row of each code.
+  const unique = [...new Map([...forms].reverse().map(f => [f.codigo, f])).values()].reverse();
   const alerts: SitePendingAlert[] = [];
   const seen = new Set<string>();
-  for (const f of forms) {
+  for (const f of unique) {
     if (!formIsOpen(f.estado)) continue;
     if (zone && zoneOfProject(f.proyecto ?? '') !== zone.toUpperCase()) continue;
     for (const key of siteKeys(f.sitios)) {
