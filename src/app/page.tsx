@@ -138,6 +138,7 @@ function LiveSidebar({ activeView, setActiveView, role, onLogout, collapsed, set
       <Link className="nav-item" href="/cargas" title="Cargas de combustible de los técnicos"><Fuel size={18} /><span>Cargas de combustible</span></Link>
       {role === UserRole.ADMIN && <><button className={`nav-item ${activeView === "accounts" ? "active" : ""}`} onClick={() => setActiveView("accounts")} title="Cuentas de coordinadores"><Users size={18} strokeWidth={activeView === "accounts" ? 2.4 : 1.8} /><span>Cuentas</span></button><Link className="nav-item" href="/compras" title="Compras Mendel"><Receipt size={18} /><span>Compras Mendel</span></Link></>}
       <Link className="nav-item" href="/compras/bandeja" title="Mendel por zonas"><Receipt size={18} /><span>Mendel por zonas</span></Link>
+      {role === UserRole.ADMIN && <Link className="nav-item" href="/compras/cruce-intra" title="Cruce Mendel vs Intra"><Receipt size={18} /><span>Cruce Mendel vs Intra</span></Link>}
     </nav>
     <div className="sidebar-bottom"><button className="nav-item"><Bell size={18} /><span>Notificaciones</span></button><button className="nav-item"><Settings2 size={18} /><span>Configuración</span></button><div className="sidebar-user"><span className="avatar avatar-green">—</span><span className="sidebar-user-copy"><strong>Usuario actual</strong><small>Sesión activa</small></span><button className="logout-button" onClick={onLogout} aria-label="Cerrar sesión"><LogOut size={16} /></button></div></div>
   </aside>;
