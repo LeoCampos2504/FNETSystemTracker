@@ -180,3 +180,19 @@
 :global(html[data-theme="dark"]) .no { border-color: #385279; background: #253554; color: #b2c4ff; }
 :global(html[data-theme="dark"]) .pending { border-color: #6a522c; background: #44341f; color: #f4c879; }
 :global(html[data-theme="dark"]) .pendingHint { color: #f4c879; }
+
+/* Pantallas anchas: la tabla se reparte en el ancho disponible, sin barra horizontal. */
+@media (min-width: 1101px) {
+  .table.table { min-width: 0; }
+  .table.table th, .table.table td { padding-inline: 10px; }
+  .table.table th:nth-child(1), .table.table td:nth-child(1) { width: 8%; min-width: 0; }
+  .table.table th:nth-child(2), .table.table td:nth-child(2) { width: 11%; }
+  .table.table th:nth-child(3), .table.table td:nth-child(3) { width: 17%; }
+  .table.table th:nth-child(4), .table.table td:nth-child(4) { width: 12%; }
+  .table.table th:nth-child(5), .table.table td:nth-child(5) { width: 15%; }
+  .table.table th:nth-child(6), .table.table td:nth-child(6) { width: 10%; }
+  .table.table th:nth-child(n + 7), .table.table td:nth-child(n + 7) { width: 7%; }
+  .table.table th:last-child, .table.table td:last-child { width: 8%; }
+  .tableNav { display: none; }
+  .tableWrap { overflow-x: visible; }
+}
