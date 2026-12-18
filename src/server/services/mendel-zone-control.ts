@@ -84,13 +84,17 @@ export async function zoneWrite(db: ZoneDb, user: User, input: ZoneAction) {
     for (const incoming of [...input.rows].sort((a, b) => a.transactionId.localeCompare(b.transactionId))) {
       const [current] = await db.query<Expense>('SELECT transaction_id,zone,payload,revision FROM fnet_mendel_zone_expenses WHERE transaction_id=$1 FOR UPDATE', [incoming.transactionId]);
       if (!current) { result.issues.push({ transactionId: incoming.transactionId, reason: 'NOT_SHARED' }); continue; }
-      if (!sameMendelExpense(current.payload, incoming)) { result.issues.push({ transactionId: incoming.transactionId, reason: 'SOURCE_FACTS_CHANGED' }); continue; }
-      const changed = Object.entries(incoming.patch).some(([key, value]) => current.payload[key as keyof typeof incoming.patch] !== value);
+      if (!sameMendelExpense(current.payload, incoming, true)) { result.issues.push({ transactionId: incoming.transactionId, reason: 'SOURCE_FACTS_CHANGED' }); continue; }
+      // Mendel reclasifica el presupuesto después de cargar el gasto: se actualiza (nunca a vacío).
+      const newBudget = incoming.budget.trim();
+      const budgetChanged = !!newBudget && current.payload.budget.trim() !== newBudget;
+      const patch = budgetChanged ? { ...incoming.patch, budget: newBudget } : incoming.patch;
+      const changed = budgetChanged || Object.entries(incoming.patch).some(([key, value]) => current.payload[key as keyof typeof incoming.patch] !== value);
       if (!changed) { result.unchanged++; continue; } // Safe idempotent retry after an uncertain network result.
       if (sourceSnapshotHash(current) !== incoming.expectedSnapshotHash) { result.issues.push({ transactionId: incoming.transactionId, reason: 'SOURCE_CHANGED' }); continue; }
-      // Evidence-only refresh: never change zone, financial facts, approval revision or decisions/history.
+      // Refresh de evidencia y presupuesto: nunca cambia zona, importes, revisión de aprobación ni decisiones/historial.
       await db.query(`UPDATE fnet_mendel_zone_expenses SET payload=payload || $2::jsonb,published_by=$3::uuid,updated_at=CURRENT_TIMESTAMP
-        WHERE transaction_id=$1 RETURNING transaction_id`, [incoming.transactionId, JSON.stringify(incoming.patch), user.id]);
+        WHERE transaction_id=$1 RETURNING transaction_id`, [incoming.transactionId, JSON.stringify(patch), user.id]);
       result.updated++;
     }
     return result;

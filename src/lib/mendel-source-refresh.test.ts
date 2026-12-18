@@ -33,6 +33,9 @@ describe('CSV source refresh and receipt evidence',()=>{
     const r=parsed().rows[0],shared={...r,snapshotHash:'a'.repeat(64)},fresh={...r,transactionId:'NEW',key:'NEW'} as TrayRow;
     expect(buildMendelSyncPlan([r,fresh],[shared],[r,fresh],parsed().sourceFields).newRows).toEqual([fresh]);
     expect(sameMendelExpense(r,{...r,amount:'29.040,00'})).toBe(true);
+    expect(sameMendelExpense(r,{...r,budget:'OTRO RUBRO'})).toBe(false);
+    expect(sameMendelExpense(r,{...r,budget:'OTRO RUBRO'},true)).toBe(true);
+    expect(sameMendelExpense(r,{...r,budget:'OTRO RUBRO',amount:'29041'},true)).toBe(false);
     for(const changes of [{amount:'29041'},{person:'Otra persona'},{currency:''},{date:'20/10/2026'},{merchant:'Otra tienda'},{amount:'29.040'}])expect(sameMendelExpense(r,{...r,...changes})).toBe(false);
   });
 });

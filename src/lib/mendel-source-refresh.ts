@@ -40,9 +40,10 @@ function amountKey(value: string): string | null {
   const whole = integer.replace(/^0+(?=\d)/, ''), decimals = fraction.padEnd(2, '0');
   return `${negative && (whole !== '0' || decimals !== '00') ? '-' : ''}${whole}.${decimals}`;
 }
-export function sameMendelExpense(a: Pick<TrayRow, 'date' | 'person' | 'merchant' | 'amount' | 'currency' | 'budget'>, b: typeof a) {
+/** `ignoreBudget`: Mendel puede reclasificar el presupuesto de un gasto ya cargado; el resto de los datos debe coincidir. */
+export function sameMendelExpense(a: Pick<TrayRow, 'date' | 'person' | 'merchant' | 'amount' | 'currency' | 'budget'>, b: typeof a, ignoreBudget = false) {
   const amount = amountKey(a.amount);
   return !!amount && amount === amountKey(b.amount) && !!trayDateKey(a.date) && trayDateKey(a.date) === trayDateKey(b.date)
-    && (['person', 'merchant', 'budget'] as const).every(key => a[key].trim() === b[key].trim())
+    && (ignoreBudget ? (['person', 'merchant'] as const) : (['person', 'merchant', 'budget'] as const)).every(key => a[key].trim() === b[key].trim())
     && /^[A-Z]{3}$/.test(a.currency.trim().toUpperCase()) && a.currency.trim().toUpperCase() === b.currency.trim().toUpperCase();
 }
