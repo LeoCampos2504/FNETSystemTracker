@@ -32,7 +32,7 @@ export async function POST(request: Request) {
     const user = authorization.actor.user;
     assertZoneRole(user);
     const input = await readInput(request, zoneActionSchema);
-    const result = await getPrismaClient().$transaction(tx => zoneWrite(runner(tx), user, input));
+    const result = await getPrismaClient().$transaction(tx => zoneWrite(runner(tx), user, input), { timeout: 30000, maxWait: 10000 });
     return NextResponse.json(result, { headers: privateHeaders });
   } catch (e) { return failure(e); }
 }
