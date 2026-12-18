@@ -9,19 +9,29 @@ type Data = { items: PurchaseRow[]; page: number; options: { zones: string[]; bu
 type Filters = { q: string; view: string; zone: string; budget: string; category: string; from: string; to: string; merchant: string; status: string; transactionStatus: string; invoice: string; id: string };
 const empty: Filters = { q: '', view: '', zone: '', budget: '', category: '', from: '', to: '', merchant: '', status: '', transactionStatus: '', invoice: '', id: '' };
 
+const fieldCls = 'grid min-w-0 gap-1 text-xs font-semibold text-muted';
+const inputCls = 'w-full min-w-0 !min-h-9 h-9 rounded-lg border border-control bg-surface px-2.5 !text-[13px] font-medium text-ink placeholder:text-muted/70';
+
+function Field({ label, span = '', children }: { label: string; span?: string; children: React.ReactNode }) {
+  return <label className={`${fieldCls} ${span}`}><span className="truncate">{label}</span>{children}</label>;
+}
+
 function PurchaseFilters({ filters, options, onChange }: { filters: Filters; options: Data['options'] | undefined; onChange: (key: keyof Filters, value: string) => void }) {
-  return <div className={s.filters} aria-label="Filtros de compras">
-    <label>Buscar <input placeholder="Proveedor, factura o ID" value={filters.q} onChange={e => onChange('q', e.target.value)} /></label>
-    <label>Vista <select value={filters.view} onChange={e => onChange('view', e.target.value)}><option value="">Todas</option><option value="civil">Civil</option><option value="viaticos">Viáticos</option><option value="other">Otros</option></select></label>
-    <label>Zona <select value={filters.zone} onChange={e => onChange('zone', e.target.value)}><option value="">Todas</option><option value="__sin_zona__">Sin zona</option>{options?.zones.map(v => <option key={v}>{v}</option>)}</select></label>
-    <label>Presupuesto <select value={filters.budget} onChange={e => onChange('budget', e.target.value)}><option value="">Todos</option>{options?.budgets.map(v => <option key={v}>{v}</option>)}</select></label>
-    <label>Categoría <select value={filters.category} onChange={e => onChange('category', e.target.value)}><option value="">Todas</option>{options?.categories.map(v => <option key={v}>{v}</option>)}</select></label>
+  const select = (key: keyof Filters, all: string, extra?: React.ReactNode, values?: string[]) =>
+    <select className={inputCls} value={filters[key]} onChange={e => onChange(key, e.target.value)}><option value="">{all}</option>{extra}{values?.map(v => <option key={v}>{v}</option>)}</select>;
+  return <div className="mx-5 mb-3 mt-2 grid grid-cols-2 items-end gap-x-3 gap-y-3 rounded-xl border border-line bg-soft p-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6" aria-label="Filtros de compras">
+    <Field label="Buscar" span="col-span-2 sm:col-span-3 lg:col-span-2"><input className={inputCls} placeholder="Proveedor, factura o ID" value={filters.q} onChange={e => onChange('q', e.target.value)} /></Field>
+    <Field label="Vista">{select('view', 'Todas', <><option value="civil">Civil</option><option value="viaticos">Viáticos</option><option value="other">Otros</option></>)}</Field>
+    <Field label="Zona">{select('zone', 'Todas', <option value="__sin_zona__">Sin zona</option>, options?.zones)}</Field>
+    <Field label="Presupuesto">{select('budget', 'Todos', undefined, options?.budgets)}</Field>
+    <Field label="Categoría">{select('category', 'Todas', undefined, options?.categories)}</Field>
     <MendelDateRange from={filters.from} to={filters.to} onChange={range => { onChange('from', range.from); onChange('to', range.to); }} />
-    <label>Proveedor <input value={filters.merchant} onChange={e => onChange('merchant', e.target.value)} /></label>
-    <label>Factura <input value={filters.invoice} onChange={e => onChange('invoice', e.target.value)} /></label>
-    <label>ID transacción <input value={filters.id} onChange={e => onChange('id', e.target.value)} /></label>
-    <label>Estado de pago <select value={filters.transactionStatus} onChange={e => onChange('transactionStatus', e.target.value)}><option value="">Todos</option>{options?.transactionStatuses.map(v => <option key={v}>{v}</option>)}</select></label>
-    <label>Estado <select value={filters.status} onChange={e => onChange('status', e.target.value)}><option value="">Todos</option><option value="pending-load">Pendientes de carga o sin confirmar</option><option value="loaded">Cargadas</option><option value="pending-download">Pendientes de descarga o sin confirmar</option><option value="downloaded">Descargadas</option><option value="mismatch">Diferencias</option></select></label>
+    <Field label="Proveedor"><input className={inputCls} value={filters.merchant} onChange={e => onChange('merchant', e.target.value)} /></Field>
+    <Field label="Factura"><input className={inputCls} value={filters.invoice} onChange={e => onChange('invoice', e.target.value)} /></Field>
+    <Field label="ID transacción"><input className={inputCls} value={filters.id} onChange={e => onChange('id', e.target.value)} /></Field>
+    <Field label="Estado de pago">{select('transactionStatus', 'Todos', undefined, options?.transactionStatuses)}</Field>
+    <Field label="Estado" span="col-span-2 lg:col-span-1">{select('status', 'Todos', <><option value="pending-load">Pendientes de carga o sin confirmar</option><option value="loaded">Cargadas</option><option value="pending-download">Pendientes de descarga o sin confirmar</option><option value="downloaded">Descargadas</option><option value="mismatch">Diferencias</option></>)}</Field>
+    <button type="button" className="h-9 self-end rounded-lg border border-control bg-surface px-3 text-[13px] font-semibold text-muted hover:border-brand hover:text-brand" onClick={() => (Object.keys(empty) as (keyof Filters)[]).forEach(k => onChange(k, ''))}>Limpiar filtros</button>
   </div>;
 }
 
@@ -29,14 +39,15 @@ function PurchaseSummary({ summary }: { summary: Data['summary'] }) {
   const stats = [
     { label: 'Transacciones', value: summary.total },
     { label: 'Cargadas', value: summary.loaded },
-    { label: 'Pendientes de carga', value: summary.pendingLoad },
+    { label: 'Pend. de carga', value: summary.pendingLoad },
     { label: 'Descargadas', value: summary.downloaded },
-    { label: 'Pendientes de descarga', value: summary.pendingDownload },
+    { label: 'Pend. de descarga', value: summary.pendingDownload },
     { label: 'Diferencias', value: summary.mismatch },
   ];
-  return <div className={s.summary} aria-label="Resumen del control">
-    {stats.map(stat => <span key={stat.label}><strong>{stat.value.toLocaleString('es-AR')}</strong>{stat.label}</span>)}
-    <span className={s.unconfirmed}>Sin confirmar: carga <strong>{summary.unconfirmedLoad.toLocaleString('es-AR')}</strong> · descarga <strong>{summary.unconfirmedDownload.toLocaleString('es-AR')}</strong></span>
+  const chip = 'inline-flex items-baseline gap-1.5 whitespace-nowrap rounded-full border border-line bg-soft px-3 py-1 text-xs text-muted';
+  return <div className="mx-5 mb-3 flex flex-wrap gap-2" aria-label="Resumen del control">
+    {stats.map(stat => <span key={stat.label} className={chip}><strong className="text-sm font-bold tabular-nums text-ink">{stat.value.toLocaleString('es-AR')}</strong>{stat.label}</span>)}
+    <span className={`${chip} border-dashed`}>Sin confirmar: carga <strong className="tabular-nums text-ink">{summary.unconfirmedLoad.toLocaleString('es-AR')}</strong> · descarga <strong className="tabular-nums text-ink">{summary.unconfirmedDownload.toLocaleString('es-AR')}</strong></span>
   </div>;
 }
 
@@ -61,13 +72,13 @@ export function MendelPurchaseControl({ importRevision }: { importRevision: numb
   const syncFromTable = () => { if (tableRef.current && railRef.current) railRef.current.scrollLeft = tableRef.current.scrollLeft; };
   const change = (key: keyof Filters, value: string) => { setFilters(previous => ({ ...previous, [key]: value })); setPage(1); };
   return <section className="mendel-table-card" aria-label="Control de compras Mendel">
-    <div className={s.controlHeader}>
-      <div><span className={s.kicker}>Mendel · Intra</span><h2>Control de compras</h2><p>Filtrá y seguí cada transacción sin salir de esta pantalla.</p></div>
-      <a className="button primary" href={'/api/mendel/purchase-control?' + params(true)}>Descargar Excel filtrado</a>
+    <div className="flex flex-col gap-3 px-5 pb-1 pt-5 sm:flex-row sm:items-center sm:justify-between">
+      <div><span className="text-[11px] font-bold uppercase tracking-wider text-brand">Mendel · Intra</span><h2 className="mb-0.5 mt-0.5 text-xl font-bold leading-tight text-ink">Control de compras</h2><p className="m-0 text-[13px] text-muted">Filtrá y seguí cada transacción sin salir de esta pantalla.</p></div>
+      <a className="button primary justify-center" href={'/api/mendel/purchase-control?' + params(true)}>Descargar Excel filtrado</a>
     </div>
     <PurchaseFilters filters={filters} options={data?.options} onChange={change} />
     {data && <PurchaseSummary summary={data.summary} />}
-    {error && <p className={s.noticeError} role="alert">{error}</p>}{loading && <p className={s.loading} role="status">Actualizando control…</p>}
+    {error && <p className="mx-5 mb-2 text-xs text-danger" role="alert">{error}</p>}{loading && <p className="mx-5 mb-2 text-xs text-muted" role="status">Actualizando control…</p>}
     <div className={s.tableNav}>
       <span className={s.tableNavLabel}><ArrowLeftRight size={14} /> Columnas</span>
       <div className={s.horizontalRail} ref={railRef} onScroll={syncFromRail} role="region" aria-label="Barra para desplazar la tabla hacia las columnas de la derecha" aria-controls={tableId} tabIndex={0} onKeyDown={event => { const rail = railRef.current; if (!rail) return; if (event.key === 'ArrowRight') rail.scrollBy({ left: 160 }); if (event.key === 'ArrowLeft') rail.scrollBy({ left: -160 }); if (event.key === 'Home') rail.scrollLeft = 0; if (event.key === 'End') rail.scrollLeft = rail.scrollWidth; }}>
