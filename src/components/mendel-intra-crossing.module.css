@@ -7,8 +7,8 @@
 .table tr.ok td:first-child { box-shadow: inset 3px 0 0 var(--green); }
 .badge { display: inline-block; padding: 3px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; white-space: nowrap; }
 .not .badge { background: color-mix(in srgb, var(--red) 12%, var(--surface)); color: var(--red); }
-.none .badge { background: #fbf1da; color: #8a5d00; }
-.inc .badge { background: #e6edf7; color: #3d5a8a; }
+.none .badge { background: color-mix(in srgb, #ebb742 16%, var(--surface)); color: color-mix(in srgb, #8a5d00 62%, var(--ink)); }
+.inc .badge { background: var(--brand-tint); color: color-mix(in srgb, #3d5a8a 62%, var(--ink)); }
 .inc td:first-child { box-shadow: inset 3px 0 0 #7d93bd; }
 .ok .badge { background: var(--green-tint); color: var(--green); }
 .detail { display: block; margin-top: 3px; color: var(--muted); font-size: 11px; }
@@ -17,7 +17,7 @@
 .out { margin: 0 0 12px; padding: 10px 14px; border: 1px dashed var(--line); border-radius: 10px; color: var(--muted); font-size: 12px; line-height: 1.5; }
 .out strong { color: var(--ink); }
 
-.dub .badge { background: #fff0d6; color: #9a4b00; }
+.dub .badge { background: color-mix(in srgb, #ebad42 16%, var(--surface)); color: color-mix(in srgb, #9a4b00 62%, var(--ink)); }
 .table tr.dub td:first-child { box-shadow: inset 3px 0 0 #e8892b; }
 .siteForm { white-space: nowrap; font-size: 12px; }
 .siteForm span { display: block; }
