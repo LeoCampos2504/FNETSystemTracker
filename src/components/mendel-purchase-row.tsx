@@ -8,8 +8,10 @@ import s from './mendel-purchase-control.module.css';
 export type PurchaseRow = { transactionId: string; date: string; zone: string; sourceComment: string | null; userName: string | null; merchant: string | null; totalAmount: string; currency: string; budget: string | null; transactionCategory: string | null; transactionType: string | null; transactionStatus: string | null; details: PurchaseDetails; intra: MendelIntraState };
 type Flags = Pick<PurchaseDetails, 'oppen' | 'requiresIntra' | 'manualInvoice'> & { observation: string };
 
+const toggleTone = { yes: 'border-emerald-300 bg-emerald-100 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950 dark:text-emerald-300', no: 'border-blue-200 bg-blue-50 text-blue-700 dark:border-blue-900 dark:bg-blue-950 dark:text-blue-300', pending: 'border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-300' };
 function Toggle({ label, value, busy, onClick }: { label: string; value: boolean | null; busy: boolean; onClick: () => void }) {
-  return <span className={s.toggleWrap}><button type="button" className={`${s.toggle} ${value === true ? s.yes : value === false ? s.no : s.pending}`} disabled={busy} onClick={onClick} aria-label={`${label}: ${value === true ? 'Sí' : 'No'}${value === null ? ', sin confirmar' : ''}`} aria-pressed={value === true}>{value === true ? 'Sí' : 'No'}</button>{value === null && <small className={s.pendingHint}>Sin confirmar</small>}</span>;
+  const tone = value === true ? toggleTone.yes : value === false ? toggleTone.no : toggleTone.pending;
+  return <span className="flex flex-col items-center gap-0.5"><button type="button" className={`h-8 min-w-12 rounded-lg border px-3 text-xs font-bold transition-colors disabled:cursor-wait disabled:opacity-60 ${tone}`} disabled={busy} onClick={onClick} aria-label={`${label}: ${value === true ? 'Sí' : 'No'}${value === null ? ', sin confirmar' : ''}`} aria-pressed={value === true}>{value === true ? 'Sí' : 'No'}</button>{value === null && <small className="whitespace-nowrap text-[10px] text-amber-700 dark:text-amber-300">Sin confirmar</small>}</span>;
 }
 
 export function MendelPurchaseRow({ item, onSaved }: { item: PurchaseRow; onSaved: (item: PurchaseRow) => void }) {

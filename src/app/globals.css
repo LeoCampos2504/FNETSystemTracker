@@ -1,5 +1,15 @@
 @import "tailwindcss";
 
+/* Tailwind usa los mismos tokens del tema (claro/oscuro) que el resto de la app. */
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+@theme inline {
+  --color-ink: var(--ink); --color-muted: var(--muted); --color-line: var(--line);
+  --color-surface: var(--surface); --color-soft: var(--surface-soft); --color-raised: var(--surface-raised);
+  --color-brand: var(--brand); --color-brand-dark: var(--brand-dark); --color-tint: var(--brand-tint);
+  --color-control: var(--control-line); --color-danger: var(--red); --color-warn: var(--orange);
+}
+
 :root { --ink: #142036; --muted: #5d6b82; --line: #e2e7ef; --paper: #f4f6f9; --purple: #1e4fc2; --purple-dark: #173e9a; --green: #2e9e4f; --orange: #df8a38; --red: #dc5a62; --navy: #0e1c3d; }
 * { box-sizing: border-box; }
 html, body { min-height: 100%; }
@@ -434,7 +444,7 @@ a.table-action { display: inline-flex; align-items: center; gap: 3px; color: var
 :root {
   --brand: #1e4fc2; --brand-dark: #173e9a; --brand-tint: #eaf0fc;
   --brand-green: #2e9e4f; --green-tint: #e7f5ea; --orbit: #5ccb6f;
-  --control-h: 40px; --control-line: #d5dce7; --radius: 10px; --radius-lg: 14px;
+  --control-h: 36px; --control-line: #d5dce7; --radius: 10px; --radius-lg: 14px;
   --shell-max: 1360px; --gutter: 40px;
   --purple: var(--brand); --purple-dark: var(--brand-dark);
 }
@@ -486,14 +496,14 @@ button, input, select, textarea { font-family: inherit; }
 
 /* Form controls: same height, border and radius everywhere; selects get one chevron. */
 select, input:not([type=checkbox]):not([type=radio]):not([type=file]):not([type=range]), textarea {
-  border-color: var(--control-line) !important; border-radius: var(--radius) !important; font-size: 14px !important; color: var(--ink);
+  border-color: var(--control-line) !important; border-radius: var(--radius) !important; font-size: 13px !important; color: var(--ink);
 }
 select, input:not([type=checkbox]):not([type=radio]):not([type=file]):not([type=range]) { min-height: var(--control-h) !important; }
 select {
   -webkit-appearance: none; appearance: none; cursor: pointer; font-weight: 600;
-  padding-right: 38px !important; background-color: #fff !important;
+  padding-right: 32px !important; background-color: #fff !important;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%235d6b82' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' viewBox='0 0 24 24'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") !important;
-  background-repeat: no-repeat !important; background-position: right 12px center !important; background-size: 16px !important;
+  background-repeat: no-repeat !important; background-position: right 10px center !important; background-size: 14px !important;
 }
 select:hover, input:not([type=checkbox]):not([type=radio]):hover { border-color: #a9bce6 !important; }
 select:focus, input:focus, textarea:focus { border-color: var(--brand) !important; box-shadow: 0 0 0 3px var(--brand-tint); outline: none; }
@@ -578,25 +588,25 @@ input[type=checkbox], input[type=radio] { accent-color: var(--brand); }
 }
 html[data-theme="dark"] {
   color-scheme: dark;
-  --ink: #e8eef7;
-  --muted: #a4b1c3;
-  --line: #2b3a4e;
-  --paper: #0c1420;
-  --surface: #131e2b;
-  --surface-soft: #192739;
-  --surface-raised: #223247;
-  --brand: #7898f2;
-  --brand-dark: #6283e1;
-  --brand-tint: #21314f;
+  --ink: #e6ecfa;
+  --muted: #8fa0c2;
+  --line: #1f2d4d;
+  --paper: #070d1f;
+  --surface: #0e1730;
+  --surface-soft: #121c3a;
+  --surface-raised: #1a2750;
+  --brand: #5b93ff;
+  --brand-dark: #3f7bf0;
+  --brand-tint: #16275a;
   --brand-green: #5bc982;
   --green-tint: #193628;
-  --purple: #91adff;
+  --purple: #7aa7ff;
   --purple-dark: #bbcbff;
   --green: #58c98c;
   --orange: #f0b65e;
   --red: #ff858b;
-  --navy: #09111e;
-  --control-line: #33465d;
+  --navy: #050a18;
+  --control-line: #2a3a60;
 }
 
 html[data-theme="dark"], html[data-theme="dark"] body,
@@ -606,12 +616,12 @@ html[data-theme="dark"] .standalone-resource-page, html[data-theme="dark"] .logi
   background: var(--paper);
   color: var(--ink);
 }
-html[data-theme="dark"] .topbar { border-color: var(--line); background: rgb(13 22 34 / 93%); }
+html[data-theme="dark"] .topbar { border-color: var(--line); background: rgb(7 13 31 / 90%); }
 html[data-theme="dark"] .sidebar, html[data-theme="dark"] .mobile-drawer,
 html[data-theme="dark"] .login-brand-panel { background: var(--navy); }
-html[data-theme="dark"] .sidebar-context { border-color: #26374d; background: #111d2c; }
-html[data-theme="dark"] .nav-item:hover { background: #1c2b3f; }
-html[data-theme="dark"] .nav-item.active { background: #203655; }
+html[data-theme="dark"] .sidebar-context { border-color: #1f2d4d; background: #0b1530; }
+html[data-theme="dark"] .nav-item:hover { background: #121f42; }
+html[data-theme="dark"] .nav-item.active { background: #16285a; }
 
 html[data-theme="dark"] :is(.panel, .kpi-card, .summary-card, .table-panel,
   .corrective-worktype-breakdown, .operational-filters, .breakdown-card,
@@ -665,9 +675,9 @@ html[data-theme="dark"] textarea, html[data-theme="dark"] .mendel-search input {
   color: var(--ink) !important;
 }
 html[data-theme="dark"] select {
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%23a4b1c3' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' viewBox='0 0 24 24'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") !important;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%238fa0c2' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' viewBox='0 0 24 24'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") !important;
 }
-html[data-theme="dark"] input::placeholder, html[data-theme="dark"] textarea::placeholder { color: #8393a8; }
+html[data-theme="dark"] input::placeholder, html[data-theme="dark"] textarea::placeholder { color: #6f80a6; }
 html[data-theme="dark"] .search-field, html[data-theme="dark"] .mendel-search {
   border-color: var(--control-line);
   background: var(--surface-soft);
@@ -686,7 +696,7 @@ html[data-theme="dark"] .mendel-badge.pending { background: #253554; color: #b2c
 html[data-theme="dark"] .status-badge.success { background: #173a2b; color: #84dbac; }
 html[data-theme="dark"] .status-badge.warning { background: #44341f; color: #f4c879; }
 html[data-theme="dark"] .status-badge.danger { background: #432629; color: #ff9a98; }
-html[data-theme="dark"] .status-badge.neutral { background: #263346; color: #b4c0d1; }
+html[data-theme="dark"] .status-badge.neutral { background: #1a2750; color: #b4c3e6; }
 html[data-theme="dark"] .read-only-note, html[data-theme="dark"] .data-source-tag { border-color: #285440; background: #173327; color: #8bdbac; }
 html[data-theme="dark"] .detail-modal-backdrop, html[data-theme="dark"] .mobile-menu-overlay { background: rgb(0 0 0 / 70%); }
 html[data-theme="dark"] .theme-toggle { border-color: var(--line); background: var(--surface-soft); color: var(--ink); }
