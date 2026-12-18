@@ -16,3 +16,8 @@
 .comment { color: var(--muted); }
 .out { margin: 0 0 12px; padding: 10px 14px; border: 1px dashed var(--line); border-radius: 10px; color: var(--muted); font-size: 12px; line-height: 1.5; }
 .out strong { color: var(--ink); }
+
+.dub .badge { background: #fff0d6; color: #9a4b00; }
+.table tr.dub td:first-child { box-shadow: inset 3px 0 0 #e8892b; }
+.siteForm { white-space: nowrap; font-size: 12px; }
+.siteForm span { display: block; }

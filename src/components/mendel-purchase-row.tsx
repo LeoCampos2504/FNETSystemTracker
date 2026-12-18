@@ -60,7 +60,6 @@ export function MendelPurchaseRow({ item, onSaved }: { item: PurchaseRow; onSave
     <td><div className={s.comment}>{item.sourceComment || 'Sin comentario'}</div></td>
     <td><textarea className={s.observation} aria-label={`Observaciones ${item.transactionId}`} placeholder="Agregar observación" title={observation} value={observation} rows={2} maxLength={5000} disabled={busy} onChange={e => setObservation(e.target.value)} onBlur={() => { if (observation !== (details.observation ?? '')) void saveDetails({...current, observation}); }} onKeyDown={e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); e.currentTarget.blur(); } }}/></td>
     <td className={s.id}>{details.fullId ?? `${item.transactionId} (abreviado)`}</td>
-    <td><Toggle label={`Va en Oppen ${item.transactionId}`} value={details.oppen} busy={busy} onClick={() => void saveDetails({...current, oppen:!details.oppen})}/></td>
     <td><Toggle label={`Debe cargar en Intra ${item.transactionId}`} value={details.requiresIntra} busy={busy} onClick={() => void saveDetails({...current, requiresIntra:details.requiresIntra !== true})}/></td>
     <td><Toggle label={`Cargada en Intra ${item.transactionId}`} value={intra.uploaded} busy={busy} onClick={() => void toggleIntra('uploaded')}/></td>
     <td><Toggle label={`Descargada en Intra ${item.transactionId}`} value={intra.downloaded} busy={busy} onClick={() => void toggleIntra('downloaded')}/></td>

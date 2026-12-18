@@ -1,5 +1,5 @@
 import type { IntraTransaction, IntraUsage } from '@/contracts/intra-transactions';
-import { fold } from './filters';
+import { fold, siteCodeKey } from './filters';
 import { invoiceNumberKey } from './intra-transactions';
 import { invoiceMatcher, type IntraInvoice } from './intra-invoice-list';
 import { includedSupplyTerms, intraLoadedProducts, loadedProductHints, toolsLabel } from './intra-supply-catalog';
@@ -68,19 +68,32 @@ export const observationSaysUploaded = (text: string | null | undefined) => {
   const folded = fold(text ?? '');
   return /\bsubid[ao]s?\b/.test(folded) && !/\bno (fue |esta )?subid[ao]s?\b/.test(folded);
 };
-export type CrossingState = 'UPLOADED' | 'NOT_UPLOADED' | 'NO_INVOICE' | 'INCLUDED';
+export type CrossingState = 'UPLOADED' | 'NOT_UPLOADED' | 'NO_INVOICE' | 'INCLUDED' | 'DOUBTFUL';
+
+/** Days around the purchase date in which an Intra use of the same site counts as a possible match. */
+export const doubtfulWindowDays = 10;
+/** Site codes ("ST00165", "BA469") and Sytex forms ("FO-26-799573") written in the Mendel text. */
+export function sitesAndForms(text: string | null | undefined) {
+  const folded = unglue(text ?? '');
+  const sites = [...new Set([...folded.matchAll(/\b(st|ba|sf|ca|no|pc|ne|cu|ml)\s?-?(\d{3,6})\b/g)].map(found => siteCodeKey(found[1].toUpperCase() + found[2].padStart(5, '0'))))];
+  const forms = [...new Set([...folded.matchAll(/\bfo\s*[-+]?\s*(\d{2})\s*[-+]?\s*(\d{5,7})\b/g)].map(found => `FO-${found[1]}-${found[2]}`))];
+  return { sites, forms };
+}
+const dayNumber = (date: string) => Math.floor(Date.parse(date.slice(0, 10) + 'T00:00:00Z') / 86_400_000);
 export type CrossingRow = CrossingPurchase & {
   state: CrossingState;
   /** Intra lines found for the invoice, in the transaction listing or the "Insumos" export. */
   lines: number; downloaded: number; products: string[]; rejected: number;
   /** Why it is an included supply (not loaded to Intra), or what to double-check. */
   reason: string | null;
+  /** Sites and forms found in the Mendel comment, description and observation. */
+  sites: string[]; forms: string[];
   /** What decided the state: the Intra listing, a hand mark, an observation, keywords or nothing. */
   source: CrossingSource;
   /** The invoice of the Intra invoice list that matched, with the analyst review (approximate = point of sale differs by a digit). */
   intraInvoice?: { invoice: string; region: string; zone: string; subZone: string; analystStatus: string; analystComment: string; contractorComment: string; approximate: boolean } | null;
 };
-export type CrossingSource = 'LISTING' | 'INVOICE_LIST' | 'INVOICE_LIST_APPROX' | 'MANUAL_UPLOADED' | 'OBSERVATION' | 'MANUAL_NOT_REQUIRED' | 'KEYWORDS' | 'NONE';
+export type CrossingSource = 'LISTING' | 'SITE_DATE' | 'INVOICE_LIST' | 'INVOICE_LIST_APPROX' | 'MANUAL_UPLOADED' | 'OBSERVATION' | 'MANUAL_NOT_REQUIRED' | 'KEYWORDS' | 'NONE';
 
 const includedPatterns = includedSupplyTerms.map(term => ({ label: term.label, regex: new RegExp('\\b(' + term.pattern + ')\\b') }));
 const loadedHints = new RegExp('\\b(' + loadedProductHints + ')\\b');
@@ -121,9 +134,23 @@ export function crossMendelWithIntra(purchases: CrossingPurchase[], listing: Int
     group.push(line);
     byInvoice.set(key, group);
   }
+  const sitedLines = ([...listing, ...usage] as Array<IntraTransaction & { purchaseDate?: string }>).filter(line => line.site);
   return purchases
     .filter(purchase => purchase.date >= crossingFrom && !/rechaz/i.test(purchase.status ?? '') && outOfScopeReason(purchase) === null)
     .map((purchase): CrossingRow => {
+      const row = classify(purchase);
+      if (row.state !== 'NOT_UPLOADED' && row.state !== 'NO_INVOICE') return { ...row, ...mentioned(purchase) };
+      // Fallback when the invoice does not match: same site in Intra within ±10 days. Only doubtful, never uploaded.
+      const text = mentioned(purchase), day = dayNumber(purchase.date);
+      const near = text.sites.length && purchase.manualUploaded !== false ? sitedLines.filter(line => text.sites.includes(siteCodeKey(line.site)) && Math.abs(dayNumber(line.purchaseDate || line.date) - day) <= doubtfulWindowDays) : [];
+      if (!near.length) return { ...row, ...text };
+      const invoices = [...new Set(near.map(line => line.invoice))].slice(0, 3).join(', ');
+      return { ...row, ...text, state: 'DOUBTFUL', source: 'SITE_DATE', reason: `Solo coincide el sitio y la fecha (±${doubtfulWindowDays} días) con ${invoices} de Intra: revisar`, lines: near.length, downloaded: near.filter(line => line.downloaded && !line.duplicate).length, products: [...new Set(near.map(line => line.product))].slice(0, 4) };
+    })
+    .sort((a, b) => b.date.localeCompare(a.date));
+
+  function mentioned(purchase: CrossingPurchase) { return sitesAndForms([purchase.comment, purchase.observation, purchase.description].join(' ')); }
+  function classify(purchase: CrossingPurchase): Omit<CrossingRow, 'sites' | 'forms'> {
       const key = invoiceNumberKey(purchase.invoice);
       const found = key ? byInvoice.get(key) ?? [] : [];
       const empty = { lines: 0, downloaded: 0, products: [] as string[], rejected: 0 };
@@ -151,6 +178,5 @@ export function crossMendelWithIntra(purchases: CrossingPurchase[], listing: Int
         rejected: found.filter(line => /rechazado/i.test(line.status)).length,
         products: [...new Set(found.map(line => line.product))].slice(0, 4),
       };
-    })
-    .sort((a, b) => b.date.localeCompare(a.date));
+  }
 }

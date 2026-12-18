@@ -29,12 +29,11 @@ export function MendelPurchaseDetails({ transactionId, value, onSaved }: { trans
   }
   const current = { oppen: value.oppen, requiresIntra: value.requiresIntra, manualInvoice: value.manualInvoice };
   return <div>
-    <button type="button" className="button secondary" disabled={busy} onClick={() => void save({ ...current, oppen: !value.oppen })}>Va en Oppen: {value.oppen ? 'Sí' : 'No'}</button>
     <label>Debe cargarse en Intra <select value={value.requiresIntra === null ? '' : String(value.requiresIntra)} disabled={busy} onChange={event => void save({ ...current, requiresIntra: event.target.value === '' ? null : event.target.value === 'true' })}><option value="">Sin confirmar</option><option value="true">Sí</option><option value="false">No</option></select></label>
     <label>Factura <input value={invoice} maxLength={200} disabled={busy} onChange={event => setInvoice(event.target.value)} /></label>
     <button type="button" className="button secondary" disabled={busy || invoice === (value.manualInvoice ?? value.sourceInvoice ?? '')} onClick={() => void save({ ...current, manualInvoice: invoice || null })}>Guardar factura</button>
     <button type="button" className="button secondary" onClick={() => { if (history) setHistory(null); else void loadHistory(); }}>Historial</button>
-    {history && <div>{history.length === 0 ? 'Sin cambios registrados.' : history.map((event, index) => <p key={index}>{event.actor ?? 'Cuenta registrada'} · {new Intl.DateTimeFormat('es-AR', { dateStyle: 'short', timeStyle: 'short', timeZone: 'America/Argentina/Buenos_Aires' }).format(new Date(event.at))} · Oppen: {event.after.oppen ? 'Sí' : 'No'} · Debe cargarse: {event.after.requiresIntra === null ? 'Sin confirmar' : event.after.requiresIntra ? 'Sí' : 'No'} · Factura: {event.after.manualInvoice ?? 'Sin ajuste manual'}</p>)}</div>}
+    {history && <div>{history.length === 0 ? 'Sin cambios registrados.' : history.map((event, index) => <p key={index}>{event.actor ?? 'Cuenta registrada'} · {new Intl.DateTimeFormat('es-AR', { dateStyle: 'short', timeStyle: 'short', timeZone: 'America/Argentina/Buenos_Aires' }).format(new Date(event.at))} · Debe cargarse: {event.after.requiresIntra === null ? 'Sin confirmar' : event.after.requiresIntra ? 'Sí' : 'No'} · Factura: {event.after.manualInvoice ?? 'Sin ajuste manual'}</p>)}</div>}
     {error && <p role="alert">{error}</p>}
   </div>;
 }
