@@ -58,14 +58,20 @@ export function assignTrayPersonZone(rows: readonly TrayRow[], overrides: ZoneOv
   return { ...overrides, [person]: zone };
 }
 
+/** Sin persona en la planilla: la zona sale del presupuesto "CIVIL - <zona>" (NOA es la zona NON). */
+export function zoneFromBudget(budget: string): string {
+  const m = budget.trim().toUpperCase().match(/^CIVIL\s*-\s*([A-Z]{2,4})$/);
+  return m ? (m[1] === "NOA" ? "NON" : m[1]) : "";
+}
+
 export function decorateTrayRows(rows: readonly TrayRow[], directory: readonly ZoneEntry[], overrides: ZoneOverrides): TrayRow[] {
   return rows.map(row => {
     const match = resolveTrayZone(row.person, directory);
     const manual = Object.hasOwn(overrides, row.person) ? overrides[row.person] : null;
     return { ...row,
-      zone: manual ?? (row.zone || match?.zone || ""),
+      zone: manual ?? (row.zone || match?.zone || zoneFromBudget(row.budget)),
       locality: row.locality || match?.locality || "", coordinator: row.coordinator || match?.coordinator || "",
-      zoneSource: manual !== null ? "Asignación manual de todos los consumos de esta persona, solo en esta sesión" : row.zoneSource || (match ? `Planilla de zonas, fila ${match.sourceRow}` : "Sin identificar"),
+      zoneSource: manual !== null ? "Asignación manual de todos los consumos de esta persona, solo en esta sesión" : row.zoneSource || (match ? `Planilla de zonas, fila ${match.sourceRow}` : zoneFromBudget(row.budget) ? `Presupuesto ${row.budget.trim()}` : "Sin identificar"),
     };
   });
 }
