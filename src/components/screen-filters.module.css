@@ -1,45 +1,45 @@
 /* Shared filter controls. Selectors start with .wrap .popover so they win over the generic .app button/label/input rules of the operations screens. */
 .wrap{position:relative;display:flex;flex-direction:column;gap:6px;min-width:220px}
 .label{font-size:12.5px;font-weight:600;color:var(--muted)}
-.wrap .trigger{display:flex;align-items:center;gap:10px;width:100%;min-height:var(--control-h,40px);padding:0 12px 0 14px;border:1px solid var(--control-line,#d5dce7);border-radius:var(--radius,10px);background:#fff;color:var(--ink);font:inherit;font-size:14px;font-weight:600;text-align:left;white-space:nowrap;cursor:pointer;transition:border-color .15s}
+.wrap .trigger{display:flex;align-items:center;gap:10px;width:100%;min-height:var(--control-h,40px);padding:0 12px 0 14px;border:1px solid var(--control-line,var(--line));border-radius:var(--radius,10px);background:var(--surface);color:var(--ink);font:inherit;font-size:14px;font-weight:600;text-align:left;white-space:nowrap;cursor:pointer;transition:border-color .15s}
 .wrap .trigger:hover{border-color:#a9bce6}
 .wrap .trigger[aria-expanded=true]{border-color:var(--brand,#1e4fc2);box-shadow:0 0 0 3px var(--brand-tint,#eaf0fc)}
 .triggerText{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
-.icon{flex:none;color:var(--brand,#1e4fc2)}
-.caret{flex:none;color:#8a95a8;transition:transform .15s}
+.icon{flex:none;color:var(--brand,color-mix(in srgb, #1e4fc2 62%, var(--ink)))}
+.caret{flex:none;color:var(--muted);transition:transform .15s}
 .wrap .trigger[aria-expanded=true] .caret{transform:rotate(180deg)}
-.popover{position:absolute;top:calc(100% + 8px);left:0;z-index:60;width:304px;max-width:calc(100vw - 32px);padding:14px;border:1px solid var(--line);border-radius:var(--radius-lg,14px);background:#fff;box-shadow:0 18px 40px rgba(14,28,61,.14),0 2px 6px rgba(14,28,61,.06);color:var(--ink)}
+.popover{position:absolute;top:calc(100% + 8px);left:0;z-index:60;width:304px;max-width:calc(100vw - 32px);padding:14px;border:1px solid var(--line);border-radius:var(--radius-lg,14px);background:var(--surface);box-shadow:0 18px 40px rgba(14,28,61,.14),0 2px 6px rgba(14,28,61,.06);color:var(--ink)}
 .wrap .popover .calHead{display:grid;grid-template-columns:36px 1fr 36px;align-items:center;margin-bottom:10px}
 .wrap .popover .nav,.wrap .popover .title{display:grid;place-items:center;min-height:36px;padding:0;border:0;border-radius:9px;background:transparent;color:var(--ink);font:inherit;cursor:pointer}
-.wrap .popover .nav{width:36px;color:#5d6b82}
+.wrap .popover .nav{width:36px;color:var(--muted)}
 .wrap .popover .title{font-size:15px;font-weight:700}
-.wrap .popover .nav:hover,.wrap .popover .title:hover{background:var(--brand-tint,#eaf0fc);color:var(--brand,#1e4fc2)}
+.wrap .popover .nav:hover,.wrap .popover .title:hover{background:var(--brand-tint,var(--brand-tint));color:var(--brand,color-mix(in srgb, #1e4fc2 62%, var(--ink)))}
 .grid{display:grid;grid-template-columns:repeat(7,1fr);gap:2px 0}
-.weekday{display:grid;place-items:center;height:28px;font-size:12px;font-weight:600;color:#8a95a8}
+.weekday{display:grid;place-items:center;height:28px;font-size:12px;font-weight:600;color:var(--muted)}
 .wrap .popover .day{aspect-ratio:1;width:100%;min-height:0;padding:0;border:0;border-radius:9px;background:transparent;color:var(--ink);font:inherit;font-size:13.5px;font-variant-numeric:tabular-nums;cursor:pointer}
-.wrap .popover .day:hover{background:#f1f4fa}
+.wrap .popover .day:hover{background:var(--surface-soft)}
 .wrap .popover .today{box-shadow:inset 0 0 0 1.5px #a9bce6;font-weight:700}
-.wrap .popover .inRange{border-radius:0;background:var(--brand-tint,#eaf0fc);color:var(--brand-dark,#173e9a)}
+.wrap .popover .inRange{border-radius:0;background:var(--brand-tint,var(--brand-tint));color:var(--brand-dark,color-mix(in srgb, #173e9a 62%, var(--ink)))}
 .wrap .popover .edge,.wrap .popover .edge:hover{border-radius:9px;background:var(--brand,#1e4fc2);color:#fff;font-weight:700}
 .months{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
-.wrap .popover .month{min-height:44px;padding:0;border:1px solid var(--line);border-radius:10px;background:#fff;color:var(--ink);font:inherit;font-size:14px;text-transform:capitalize;cursor:pointer}
-.wrap .popover .month:hover{border-color:#a9bce6;background:#f6f8fd}
+.wrap .popover .month{min-height:44px;padding:0;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--ink);font:inherit;font-size:14px;text-transform:capitalize;cursor:pointer}
+.wrap .popover .month:hover{border-color:#a9bce6;background:var(--surface-soft)}
 .wrap .popover .month.edge{border-color:var(--brand,#1e4fc2)}
 .quick{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}
-.wrap .popover .quick button{min-height:30px;padding:0 11px;border:1px solid var(--line);border-radius:999px;background:#fff;color:var(--ink);font:inherit;font-size:12.5px;font-weight:600;cursor:pointer}
-.wrap .popover .quick button:hover{border-color:#a9bce6;color:var(--brand,#1e4fc2)}
-.wrap .popover .quick .clear{color:#b4372f}
+.wrap .popover .quick button{min-height:30px;padding:0 11px;border:1px solid var(--line);border-radius:999px;background:var(--surface);color:var(--ink);font:inherit;font-size:12.5px;font-weight:600;cursor:pointer}
+.wrap .popover .quick button:hover{border-color:#a9bce6;color:var(--brand,color-mix(in srgb, #1e4fc2 62%, var(--ink)))}
+.wrap .popover .quick .clear{color:color-mix(in srgb, #b4372f 62%, var(--ink))}
 .help{margin:10px 0 0;font-size:12.5px;line-height:1.45;color:var(--muted)}
 .wrap .places{width:340px}
-.wrap .popover .search{width:100%;min-height:38px;margin:0 0 10px;padding:0 12px;border:1px solid var(--control-line,#d5dce7);border-radius:9px;background:#fff;font:inherit;font-size:14px}
+.wrap .popover .search{width:100%;min-height:38px;margin:0 0 10px;padding:0 12px;border:1px solid var(--control-line,var(--line));border-radius:9px;background:var(--surface);font:inherit;font-size:14px}
 .list{max-height:300px;overflow:auto;padding:4px;border:1px solid var(--line);border-radius:10px}
 .wrap .popover .check{display:flex;flex-direction:row;align-items:center;gap:10px;min-width:0;min-height:34px;padding:0 8px;border-radius:7px;font-size:14px;font-weight:400;color:var(--ink);cursor:pointer}
-.wrap .popover .check:hover{background:#f4f7fb}
+.wrap .popover .check:hover{background:var(--surface-soft)}
 .wrap .popover .check input{flex:none;width:17px;height:17px;min-height:0;margin:0;padding:0;accent-color:var(--brand,#1e4fc2)}
 .wrap .popover .strong{font-weight:650}
 .children{margin-left:14px;padding-left:12px;border-left:1px solid var(--line)}
 .actions{display:flex;justify-content:flex-end;gap:8px;margin-top:12px}
-.wrap .popover .actions button{min-height:36px;padding:0 16px;border:1px solid var(--control-line,#d5dce7);border-radius:9px;background:#fff;color:var(--ink);font:inherit;font-size:13.5px;font-weight:600;cursor:pointer}
+.wrap .popover .actions button{min-height:36px;padding:0 16px;border:1px solid var(--control-line,var(--line));border-radius:9px;background:var(--surface);color:var(--ink);font:inherit;font-size:13.5px;font-weight:600;cursor:pointer}
 .wrap .popover .actions .primary{border-color:var(--brand,#1e4fc2);background:var(--brand,#1e4fc2);color:#fff}
 .wrap .popover .actions .primary:hover{background:var(--brand-dark,#173e9a)}
 .wrap .popover .actions .primary:disabled{opacity:.45;cursor:not-allowed}

@@ -27,17 +27,17 @@ export function NavAnchor({ icon: Icon, label, href, title }: { icon: Icon; labe
 }
 
 export function Sidebar({ collapsed, setCollapsed, scope, nav, bottom, user, onLogout }: { collapsed: boolean; setCollapsed: (value: boolean) => void; scope: string; nav: ReactNode; bottom: ReactNode; user: { initials: string; name: string; note: string }; onLogout: () => void }) {
-  return <aside data-collapsed={collapsed} className={`group/side sticky top-0 flex h-screen shrink-0 flex-col bg-[#0e1c3d] px-3.5 pb-4 pt-6 text-[#d7dce5] transition-[width] duration-200 dark:bg-[#050a18] max-[820px]:hidden ${collapsed ? "w-[78px] min-w-[78px]" : "w-[244px] min-w-[244px] max-[1100px]:w-[218px] max-[1100px]:min-w-[218px]"}`}>
+  return <aside data-collapsed={collapsed} className={`group/side sticky top-0 flex h-screen shrink-0 flex-col bg-[#0e1c3d] px-3.5 pb-4 pt-6 text-[#d7dce5] transition-[width] duration-200 border-r border-transparent dark:border-[#1f2d4d] dark:bg-[#0a1330] max-[820px]:hidden ${collapsed ? "w-[78px] min-w-[78px]" : "w-[244px] min-w-[244px] max-[1100px]:w-[218px] max-[1100px]:min-w-[218px]"}`}>
     <div className="mb-5 flex items-center justify-between px-2 group-data-[collapsed=true]/side:justify-center">
       <BrandLockup collapsible />
       <button type="button" className="grid size-8 place-items-center rounded-lg text-[#b5c0d6] hover:bg-white/10 hover:text-white group-data-[collapsed=true]/side:hidden" onClick={() => setCollapsed(!collapsed)} aria-label="Contraer menú"><Menu size={18} /></button>
     </div>
     {collapsed && <button type="button" className="mx-auto mb-4 grid size-8 place-items-center rounded-lg text-[#b5c0d6] hover:bg-white/10 hover:text-white" onClick={() => setCollapsed(false)} aria-label="Expandir menú"><Menu size={18} /></button>}
-    <div className="mx-2 mb-4 rounded-xl border border-[#22335a] bg-[#14254b] px-3 py-3 dark:border-[#1f2d4d] dark:bg-[#0b1530] group-data-[collapsed=true]/side:hidden">
+    <div className="mx-1 mb-5 rounded-xl border border-[#22335a] bg-[#14254b] px-4 py-3.5 dark:border-[#1f2d4d] dark:bg-[#101c42] group-data-[collapsed=true]/side:hidden">
       <span className="block text-[11px] font-bold uppercase tracking-wider text-[#8c9bb8]">Operaciones</span>
-      <span className="mt-1 block truncate text-xs font-bold text-[#f0f2f7]">{scope}</span>
+      <span className="mt-1.5 block truncate text-xs font-bold text-[#f0f2f7]">{scope}</span>
     </div>
-    <nav className="grid min-h-0 flex-1 content-start gap-1 overflow-y-auto">{nav}</nav>
+    <nav className="-mx-1 grid min-h-0 flex-1 content-start gap-1 overflow-y-auto overflow-x-hidden px-1 [scrollbar-color:#2a3a60_transparent] [scrollbar-width:thin] [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-[#2a3a60] [&::-webkit-scrollbar-track]:bg-transparent">{nav}</nav>
     <div className="mt-3 grid gap-1">
       {bottom}
       <div className="mx-0.5 mt-3 flex items-center gap-2.5 border-t border-[#22335a] pt-3.5 group-data-[collapsed=true]/side:justify-center">
@@ -52,7 +52,7 @@ export function Sidebar({ collapsed, setCollapsed, scope, nav, bottom, user, onL
 /** Cajón del menú en celulares. */
 export function MobileDrawer({ onClose, children }: { onClose: () => void; children: ReactNode }) {
   return <div className="fixed inset-0 z-50 bg-black/60 dark:bg-black/70" onClick={onClose}>
-    <div className="flex h-full w-[min(300px,85vw)] flex-col gap-1 overflow-y-auto bg-[#0e1c3d] p-4 text-[#d7dce5] dark:bg-[#050a18]" onClick={event => event.stopPropagation()}>
+    <div className="flex h-full w-[min(300px,85vw)] flex-col gap-1 overflow-y-auto overflow-x-hidden bg-[#0e1c3d] p-4 text-[#d7dce5] dark:bg-[#0a1330]" onClick={event => event.stopPropagation()}>
       <div className="mb-3 flex items-center justify-between px-1"><BrandLockup collapsible /><button type="button" className="grid size-8 place-items-center rounded-lg hover:bg-white/10" onClick={onClose} aria-label="Cerrar menú"><X size={18} /></button></div>
       {children}
     </div>
