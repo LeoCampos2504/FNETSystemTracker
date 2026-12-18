@@ -142,7 +142,7 @@ export function MendelPurchases() {
       <Link className="mendel-back" href="/"><ArrowLeft size={17} /> Volver a FNET</Link>
       <div className="mendel-title-row">
         <div><p className="eyebrow">Compras · fuente Mendel</p><h1>Registro de compras</h1><p className="mendel-subtitle">Importación de exportaciones y seguimiento de comprobantes.</p></div>
-        <div className="mendel-header-actions"><Link className="button secondary" href="/compras/bandeja">Mendel por zonas</Link><Link className="button secondary" href="/compras/cruce-intra">Pendientes de subir a Intra</Link><button className="button secondary" type="button" onClick={() => void load()}><RefreshCw size={16} /> Actualizar</button><ThemeToggle className="mendel-theme-toggle" /></div>
+        <div className="mendel-header-actions"><Link className="button secondary" href="/compras/bandeja">Mendel por zonas</Link><Link className="button secondary" href="/compras/cruce-intra">Cruce Mendel vs Intra</Link><button className="button secondary" type="button" onClick={() => void load()}><RefreshCw size={16} /> Actualizar</button><ThemeToggle className="mendel-theme-toggle" /></div>
       </div>
     </header>
 
