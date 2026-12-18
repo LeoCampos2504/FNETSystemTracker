@@ -1,5 +1,5 @@
 /* Compras comparte los tokens del tema global para verse igual en claro y oscuro. */
-.mendel-page { width: min(100%, 1480px); min-width: 0; margin: 0 auto; padding: 28px clamp(16px, 3vw, 40px) 48px; color: var(--ink); line-height: 1.5; }
+.mendel-page { width: 100%; max-width: 2200px; min-width: 0; margin: 0 auto; padding: 28px clamp(16px, 3vw, 40px) 48px; color: var(--ink); line-height: 1.5; }
 .mendel-header { margin-bottom: 18px; }
 .mendel-back { display: inline-flex; align-items: center; gap: 7px; margin-bottom: 15px; color: var(--brand); font-size: 13px; font-weight: 650; }
 .mendel-title-row { display: flex; align-items: center; justify-content: space-between; gap: 20px; }
