@@ -168,3 +168,26 @@ describe('palabras pegadas en los comentarios de Mendel', () => {
     expect(outOfScopeReason(purchase({ comment: 'Dos almuerzosok - Eugenia Salto 19/10' }))).toBe('Almuerzos y comidas');
   });
 });
+
+describe('dudosas por sitio y fecha', () => {
+  const near = (over: Partial<IntraTransaction>) => line({ invoice: '0009-00000001', site: 'ST00165', date: '2026-10-12', ...over });
+  it('marks as doubtful when only site and date (±10 days) match', () => {
+    const [row] = crossMendelWithIntra([purchase({ invoice: '0001-00000009', comment: 'Correctivo ST165 FO-26-799573' })], [near({})]);
+    expect(row).toMatchObject({ state: 'DOUBTFUL', source: 'SITE_DATE', sites: ['ST165'], forms: ['FO-26-799573'] });
+  });
+  it('does not match outside the window or for another site', () => {
+    const rows = crossMendelWithIntra([purchase({ transactionId: 'a', invoice: '0001-00000009', comment: 'ST165' }), purchase({ transactionId: 'b', invoice: '0001-00000009', comment: 'ST999' })], [near({ date: '2026-11-20' }), near({ date: '2026-10-06' })]);
+    expect(rows.find(row => row.transactionId === 'a')?.state).toBe('DOUBTFUL');
+    expect(rows.find(row => row.transactionId === 'b')?.state).toBe('NOT_UPLOADED');
+    expect(crossMendelWithIntra([purchase({ invoice: '0001-00000009', comment: 'ST165' })], [near({ date: '2026-11-20' })])[0].state).toBe('NOT_UPLOADED');
+  });
+  it('lets the manual mark win over the site/date guess', () => {
+    const base = { invoice: '0001-00000009', comment: 'ST165' };
+    expect(crossMendelWithIntra([purchase({ ...base, manualUploaded: true })], [near({})])[0].state).toBe('UPLOADED');
+    expect(crossMendelWithIntra([purchase({ ...base, requiresIntra: false })], [near({})])[0].state).toBe('INCLUDED');
+    expect(crossMendelWithIntra([purchase({ ...base, manualUploaded: false })], [near({})])[0].state).toBe('NOT_UPLOADED');
+  });
+  it('an invoice match beats the site/date guess', () => {
+    expect(crossMendelWithIntra([purchase({ comment: 'ST165' })], [line({ site: 'ST00165' })])[0].state).toBe('UPLOADED');
+  });
+});
