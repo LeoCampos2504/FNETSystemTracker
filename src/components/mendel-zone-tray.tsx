@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { assignTrayPersonZone, decorateTrayRows, EMPTY_TRAY_FILTERS, filterTray, hasTraySignature, parseTrayCsv, parseTrayMatrix, parseZoneSheet, trayDate, traySourcePeriod, trayMessage, trayMoney, type TrayFilters, type TrayRow, type ZoneEntry } from "@/lib/mendel-bandeja";
+import { assignTrayPersonZone, decorateTrayRows, EMPTY_TRAY_FILTERS, filterTray, hasTraySignature, parseTrayCsv, parseTrayMatrix, parseZoneSheet, trayDate, traySourcePeriod, trayMessage, trayMoney, zoneFromBudget, zoneFromKnownPerson, type TrayFilters, type TrayRow, type ZoneEntry } from "@/lib/mendel-bandeja";
 import { drawTrayPrint } from "@/lib/mendel-tray-print";
 import { mendelTrayWorkbook } from '@/lib/mendel-tray-xlsx';
 import styles from "./mendel-zone-tray.module.css";
@@ -49,7 +49,9 @@ export function MendelZoneTray({ admin = false }: { admin?: boolean }) {
     const shared = new Map(catalog.rows.map(row => [row.transactionId, row]));
     return decorateTrayRows(sourceRows.map(row => {
       const previous = csvMode && !row.zone ? shared.get(row.transactionId) : undefined;
-      return previous ? { ...row, zone: previous.zone, zoneSource: previous.zoneSource, locality: previous.locality, coordinator: previous.coordinator } : row;
+      if (previous) return { ...row, zone: previous.zone, zoneSource: previous.zoneSource, locality: previous.locality, coordinator: previous.coordinator };
+      const known = csvMode && !row.zone && !zoneFromBudget(row.budget) ? zoneFromKnownPerson(row.person, catalog.rows) : null;
+      return known ? { ...row, zone: known.zone, locality: known.locality, coordinator: known.coordinator, zoneSource: 'Zona de los gastos ya guardados de esta persona' } : row;
     }), directory, overrides);
   }, [sourceRows, directory, overrides, catalog.rows, csvMode]);
   const visible = useMemo(() => filterTray(rows, { ...filters, hideSigned: filters.hideSigned && notesAvailable }).filter(row => !decisionFilter || (row.internalDecision || "PENDIENTE") === decisionFilter), [rows, filters, notesAvailable, decisionFilter]);

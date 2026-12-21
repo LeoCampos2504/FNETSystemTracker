@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { assignTrayPersonZone, decorateTrayRows, EMPTY_TRAY_FILTERS, filterTray, hasTraySignature, parseTrayMatrix, parseTrayCsv, parseZoneSheet, resolveTrayZone, trayDateKey, trayMessage, trayMoney, validateTrayZone, type TrayRow, type ZoneEntry } from "./mendel-bandeja";
+import { assignTrayPersonZone, decorateTrayRows, EMPTY_TRAY_FILTERS, filterTray, hasTraySignature, parseTrayMatrix, parseTrayCsv, parseZoneSheet, resolveTrayZone, zoneFromKnownPerson, trayDateKey, trayMessage, trayMoney, validateTrayZone, type TrayRow, type ZoneEntry } from "./mendel-bandeja";
 
 const csv = 'Fecha;Zona;Usuario;Comercio;Total;Moneda;Presupuesto;Notas;Hay ticket\n13/10/2026;BAM;Persona A;Tienda;"25.000,50";ARS;VIATICOS;"Compra; detalle\nOK - revisión manual";NO\n12/10/2026;CA;Persona A;Otra tienda;2000;ARS;OTRO;Sin firma;Sí\n11/10/2026;LS;Persona B;Tienda;1000;ARS;VIATICOS;Otra nota;';
 const data = () => parseTrayCsv(csv).rows;
@@ -47,5 +47,12 @@ describe("lectura tolerante y no rendidos", () => {
   it("no marca como no rendida una compra rechazada ni una que no requiere", () => {
     const { rows } = parseTrayCsv(head + "\n2026/12/11,Ana,A,1,,NO,RECHAZADA,SIN COMPROBANTES\n2026/12/11,Ana,B,1,,NO,CONFIRMADA,NO REQUIERE\n2026/12/11,Ana,C,1,,NO,CONFIRMADA,SIN COMPROBANTES");
     expect(filterTray(rows, { ...EMPTY_TRAY_FILTERS, receipt: "NO" }).map(r => r.merchant)).toEqual(["C"]);
+  });
+  it("gives a new expense the zone of a person already saved in one single zone", () => {
+    const known = [{ person: "Ana  Pérez", zone: "BAS", locality: "L", coordinator: "C" }, { person: "ana perez", zone: "BAS", locality: "L", coordinator: "C" }, { person: "Luis", zone: "CA", locality: "", coordinator: "" }, { person: "luis", zone: "LS", locality: "", coordinator: "" }];
+    expect(zoneFromKnownPerson("ANA PEREZ", known)?.zone).toBe("BAS");
+    expect(zoneFromKnownPerson("Luis", known)).toBeNull();
+    expect(zoneFromKnownPerson("Nadie", known)).toBeNull();
+    expect(zoneFromKnownPerson("", known)).toBeNull();
   });
 });

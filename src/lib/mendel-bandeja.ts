@@ -64,6 +64,15 @@ export function zoneFromBudget(budget: string): string {
   return m ? (m[1] === "NOA" ? "NON" : m[1]) : "";
 }
 
+/** Gastos nuevos sin zona: toman la de la persona si todos sus gastos ya guardados están en una sola zona. */
+export function zoneFromKnownPerson(person: string, known: readonly Pick<TrayRow, 'person' | 'zone' | 'locality' | 'coordinator'>[]) {
+  const key = normalizeTrayText(person);
+  if (!key) return null;
+  const mine = known.filter(row => row.zone && normalizeTrayText(row.person) === key);
+  const zones = new Set(mine.map(row => row.zone));
+  return zones.size === 1 ? mine[0] : null;
+}
+
 export function decorateTrayRows(rows: readonly TrayRow[], directory: readonly ZoneEntry[], overrides: ZoneOverrides): TrayRow[] {
   return rows.map(row => {
     const match = resolveTrayZone(row.person, directory);
