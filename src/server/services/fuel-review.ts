@@ -9,7 +9,7 @@ export const fuelReviewInput = z.object({ id: z.string().min(1).max(2500), ok: z
 type Saved = { resource_key:string; action:string; detail:FuelReview; created_at:Date; name:string };
 const key = (id:string) => "fuel:" + id;
 /** Changed quantity, site or event date requires a new review. A review never modifies the source load. */
-export const fuelReviewHash = (r:SiteFuelLoad) => createHash("sha256").update(JSON.stringify([r.id,r.formCode,r.siteCode,r.project,r.date,r.dateBasis??"LOAD",r.liters,r.levelBefore,r.levelAfter,r.hourmeter,r.fuel])).digest("hex");
+export const fuelReviewHash = (r:SiteFuelLoad) => createHash("sha256").update(JSON.stringify([r.id,r.formCode,r.siteCode,r.project,...(r.dateBasis==="ANSWER"?[null,"UNVERIFIED"]:[r.date,r.dateBasis??"LOAD"]),r.liters,r.levelBefore,r.levelAfter,r.hourmeter,r.fuel])).digest("hex");
 export async function attachFuelReviews(rows:SiteFuelLoad[]):Promise<SiteFuelLoad[]> {
   if (!rows.length) return rows;
   const events = await getPrismaClient().$queryRaw<Saved[]>`SELECT DISTINCT ON (e.resource_key,e.action) e.resource_key,e.action,e.detail,e.created_at,u.name

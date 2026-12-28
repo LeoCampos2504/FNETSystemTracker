@@ -23,7 +23,7 @@ export async function POST(request: Request) {
     const { id } = await readInput(request, input);
     const load = (await siteControl(actor)).fuel.find(row => row.id === id);
     if (!load || !/^FO-\d{2}-\d{5,6}$/.test(load.formCode) || !load.siteCode) fail('FUEL_FORM_DATE_NOT_FOUND', 404);
-    if (load.date) return NextResponse.json({ date: load.date }, { headers: privateHeaders });
+    if (load.date && load.dateBasis !== 'ANSWER') return NextResponse.json({ date: load.date }, { headers: privateHeaders });
     if (active.has(load.formCode) || active.size >= 2) fail('FUEL_FORM_DATE_BUSY', 429);
     active.add(load.formCode);
     try {

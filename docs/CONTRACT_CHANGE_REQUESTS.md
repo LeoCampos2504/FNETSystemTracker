@@ -22,6 +22,12 @@ No hay "cambios chicos que no ameritan pasar por acá": si toca
 ## Plantilla
 
 ```md
+### [Resuelto 2026-12-28] Fecha estimada de cargas de combustible (aditivo)
+- Quién lo pide: Eugenia (coordinación).
+- Contrato afectado: `src/contracts/operations.ts` — `SiteFuelLoad.dateBasis` suma el valor `ANSWER`.
+- Por qué: las cargas declaradas como insumo (ECP) no traen fecha en el formulario; se usa el día en que se escribió el dato en Sytex.
+- Impacto: la pantalla la marca como estimada; no entra en el hash de control, así que no invalida los OK ya dados. Sin cambios en `Api`, mocks ni Prisma.
+
 ### [Pendiente] Título corto del cambio
 - Quién lo pide:
 - Contrato afectado:

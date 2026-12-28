@@ -229,7 +229,7 @@ export function basFuelCsv(rows: ExportLoad[]): string {
     return '"' + safe.replace(/"/g, '""') + '"';
   }
   const headers = ["Fecha informada", "Origen de fecha", "Fecha de edición", "Formulario", "Sitio", "Nombre del sitio", "Identificación de sitio", "Proyecto", "Tipo", "Estado en Sytex", "Litros", "Combustible", "Horómetro", "Nivel antes", "Nivel después", "Grupo", "Índice", "Enlace", "Evidencia", "Posible duplicado"];
-  const dates = { LOAD: "Fecha de carga", FORM_DATE: "Fecha del FO", FORM_START: "Inicio informado en el FO", REPORTED: "Fecha del reporte", UNVERIFIED: "Sin verificar" };
+  const dates = { LOAD: "Fecha de carga", FORM_DATE: "Fecha del FO", FORM_START: "Inicio informado en el FO", REPORTED: "Fecha del reporte", ANSWER: "Estimada (insumo escrito en Sytex)", UNVERIFIED: "Sin verificar" };
   const records = [...rows].sort((a, b) => (b.date ?? "").localeCompare(a.date ?? "") || a.formCode.localeCompare(b.formCode)).map(row => [
     row.date, row.dateBasis ? dates[row.dateBasis] : "", row.reportedAt, row.formCode, row.siteCode, row.siteName, !row.siteCode || /[,;]/.test(row.siteCode) ? "Sin sitio único, revisar" : "", row.project, row.origin, row.status,
     row.liters, row.fuel, row.hourmeter, row.levelBefore, row.levelAfter, row.group, row.index, row.link,

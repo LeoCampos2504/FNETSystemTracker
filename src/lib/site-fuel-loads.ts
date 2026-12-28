@@ -30,7 +30,7 @@ export function fuelInDateRange(value: string | null, range: DateRange) {
 const measure = (value: string | null) => value === null ? null : value.trim().replace(",", ".");
 /** Only an exact, unique event match across sources may replace a row. Never deduplicate by site or form alone. */
 function fingerprint(row: SiteFuelLoad) {
-  if (row.dateBasis === 'FORM_START' || row.dateBasis === 'FORM_DATE' || row.dateBasis === 'UNVERIFIED') return null;
+  if (row.dateBasis === 'FORM_START' || row.dateBasis === 'FORM_DATE' || row.dateBasis === 'UNVERIFIED' || row.dateBasis === 'ANSWER') return null;
   if (!row.siteCode || row.liters === null || !row.date || row.date.length <= 10 || !Number.isFinite(epoch(row.date))) return null;
   if (row.levelBefore === null && row.levelAfter === null && row.hourmeter === null) return null;
   return JSON.stringify([row.formCode, row.siteCode.trim().toUpperCase(), epoch(row.date), row.liters,
@@ -66,7 +66,7 @@ export function dropRepeatedSourceCopies(rows: SiteFuelLoad[]): SiteFuelLoad[] {
   for (const old of rows) {
     if (old.source !== "n8n" || old.liters === null) continue;
     const twin = (sytexByForm.get(formSite(old)) ?? []).find((row) => !paired.has(row.id)
-      && Math.abs((row.liters ?? 0) - (old.liters ?? 0)) < 0.001 && sameMeasure(row.hourmeter, old.hourmeter) && sameDay(row.date, old.date));
+      && Math.abs((row.liters ?? 0) - (old.liters ?? 0)) < 0.001 && sameMeasure(row.hourmeter, old.hourmeter) && sameDay(row.dateBasis === 'ANSWER' ? null : row.date, old.date));
     if (!twin) continue;
     paired.add(twin.id);
     dropped.add(history(old) && !history(twin) ? twin.id : old.id);

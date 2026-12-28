@@ -293,6 +293,7 @@ function FuelLoads({ rows, onOpen, onToggle, onRecoverDate, savingId="", intra }
       </td>
       <td data-label="Realización y origen"><strong>{load.date ? dateTime(load.date) : 'Sin fecha en Sytex'}</strong>
         <small>{load.origin || 'Sin origen'} · {load.evidence === "SUPPLY_DECLARATION" ? "Insumo declarado" : load.source}</small>
+        {load.dateBasis === "ANSWER" && <small>Fecha estimada: día en que se escribió el insumo en Sytex</small>}
         {load.dateBasis === "FORM_DATE" && <small>Fecha informada en el formulario</small>}
         {load.dateBasis === "FORM_START" && <small>Inicio informado en el formulario</small>}
         {!load.date && onRecoverDate && /^FO-\d{2}-\d{5,6}$/.test(load.formCode) && load.siteCode &&

@@ -125,7 +125,18 @@ function fuelDate(value: string | null): string | null {
 }
 
 /** Fluids bought for a form, from its insumo list (Insumo + Cantidad): oil, distilled water and coolant. */
-export type FormSupply = { formCode: string; description: string; quantity: string | null; groupName?: string; position?: string; usedQuantity?: boolean };
+export type FormSupply = { formCode: string; description: string; quantity: string | null; groupName?: string; position?: string; usedQuantity?: boolean; writtenAt?: string | null };
+
+/** Without a date in the form, the day the technician wrote the supply in Sytex (the photos are uploaded then). */
+function estimatedDate(known: Pick<SiteFuelLoad, "date" | "dateBasis">, writtenAt?: string | null): Pick<SiteFuelLoad, "date" | "dateBasis"> {
+  const date = known.date ? null : fuelDate(writtenAt ?? "");
+  return date ? { date, dateBasis: "ANSWER" } : known;
+}
+/** Earliest edit of the answers of a supply line: later corrections must not move the load. */
+function firstWritten(answers: unknown) {
+  const times = Array.isArray(answers) ? answers.flatMap(a => a !== null && typeof a === "object" && typeof (a as { editedAt?: unknown }).editedAt === "string" && (a as { editedAt: string }).editedAt ? [(a as { editedAt: string }).editedAt] : []) : [];
+  return times.sort()[0] ?? null;
+}
 
 /** Civil ECP declares consumption in its supply table, not in the tank-load questionnaire.
  * Keep every original line; neither machine identity nor tank readings can be inferred from it.
@@ -149,7 +160,7 @@ export function ecpFuelFromSupplies(supplies: FormSupply[], tasks: { code: strin
     return [{ id: "sytex-supply:" + JSON.stringify([item.formCode, item.groupName, item.position]), formCode: item.formCode,
       siteCode, siteName: task.siteName, project: task.project, ...dates(item.formCode, siteCode),
       liters, fuel: item.description, levelBefore: null, levelAfter: null, hourmeter: null, origin: ecp ? "ECP" : task.type || "Sytex",
-      evidence: "SUPPLY_DECLARATION" as const, source: "Sytex" as const, link: links.get(item.formCode) ?? null }];
+      evidence: "SUPPLY_DECLARATION" as const, ...estimatedDate(dates(item.formCode, siteCode), item.writtenAt), source: "Sytex" as const, link: links.get(item.formCode) ?? null }];
   });
 }
 const fluidKind = (description: string) => { const d = fold(description); if (/filtro|gas/.test(d)) return null; if (d.includes("destilada")) return "water"; if (d.includes("refrigerante") || d.includes("anticongelante")) return "coolant"; if (d.includes("aceite")) return "oil"; return null; };
@@ -204,7 +215,7 @@ async function formSupplies(): Promise<FormSupply[]> {
     db.sytex_supply_import_items.findMany({ select: { formulario: true, grupo: true, indice: true, description: true, quantity: true, sourceAnswers: true, import: { select: { importedAt: true } } } }),
     db.insumos.findMany({ select: { formulario: true, descripcion: true, cantidad: true } }).catch(() => []),
   ]);
-  const fresh = newestPerForm(synced.map((r) => ({ formCode: r.formulario, groupName: r.grupo, position: r.indice, usedQuantity: Array.isArray(r.sourceAnswers) && r.sourceAnswers.some(a => a !== null && typeof a === "object" && !Array.isArray(a) && typeof a.question === "string" && /^cantidad.*utilizad/.test(fold(a.question))), description: r.description ?? "", quantity: r.quantity?.toString() ?? null, importedAt: r.import.importedAt })));
+  const fresh = newestPerForm(synced.map((r) => ({ formCode: r.formulario, groupName: r.grupo, position: r.indice, usedQuantity: Array.isArray(r.sourceAnswers) && r.sourceAnswers.some(a => a !== null && typeof a === "object" && !Array.isArray(a) && typeof a.question === "string" && /^cantidad.*utilizad/.test(fold(a.question))), description: r.description ?? "", quantity: r.quantity?.toString() ?? null, writtenAt: firstWritten(r.sourceAnswers), importedAt: r.import.importedAt })));
   const seen = new Set(fresh.map((r) => r.formCode));
   return [...fresh, ...legacy.filter((r) => !seen.has(r.formulario)).map((r) => ({ formCode: r.formulario, description: r.descripcion ?? "", quantity: r.cantidad?.toString() ?? null }))];
 }

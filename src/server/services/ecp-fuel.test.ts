@@ -33,6 +33,12 @@ describe('ECP fuel declared as used supplies', () => {
   it('requires a positive quantity and stable source row identity', () => {
     expect(read([supply('Diesel',1,'0'),supply('Diesel',2,'-1'),supply('Diesel',3,'sin dato'),{...supply('Diesel',4),position:undefined}])).toEqual([]);
   });
+  it('estimates the date from when the supply was written, only when the form gives none', () => {
+    const written = { ...supply('Gasoil', 1), writtenAt: '2026-12-01T12:29:58.600' };
+    expect(read([written])[0]).toMatchObject({ date: '2026-12-01T15:29:58.600Z', dateBasis: 'ANSWER' });
+    const start = { formCode: task.code, siteCode: task.siteCode, siteName: 'Prueba', topic: 'EJECUCION', groupName: 'General', position: '1', question: 'El Mantenimiento Correctivo Inicia el:', answer: '2026-10-02 08:00:00', reportedAt: '' };
+    expect(read([written], [start])[0].dateBasis).toBe('FORM_START');
+  });
   it('uses explicit FO realization, never last edit or approval time', () => {
     const rows=read([supply('Gasoil',1)],[{formCode:task.code,siteCode:task.siteCode,siteName:'Prueba',topic:'EJECUCION',groupName:'General',position:'1',question:'El Mantenimiento Correctivo Inicia el:',answer:'2026-10-02 08:00:00',reportedAt:'2026-10-13T20:00:00'}]);
     expect(rows[0]).toMatchObject({date:'2026-10-02T11:00:00.000Z',dateBasis:'FORM_START'});
