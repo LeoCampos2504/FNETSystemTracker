@@ -5,6 +5,7 @@ import { fuelLoadsFromAnswers, type StoredAnswer } from '@/server/services/site-
 import { fuelInDateRange } from '@/lib/site-fuel-loads';
 import { siteCodeKey } from '@/lib/filters';
 import { allocateFuel, type AllocationUse } from '@/lib/fuel-allocation';
+import { supplyFuelLiters } from '@/lib/supply-fuel';
 import { fuelPhotoName, fuelReportInputSchema, fuelReviewSchema, monthFolder, ticketKey, normalizeSiteCode, type FuelReportInput, sytexFuelState, type FuelReportRow, type FuelStatus, type SytexFuelCheck, type SiteFuelBalance, type WeeklyFuelReport, FUEL_REMAINDER_TOLERANCE, FUEL_REMAINDER_DAYS, fuelDischargeSchema, type FuelDischarge } from '@/lib/fuel-reports';
 
 export class FuelReportError extends Error { constructor(public code: string, public status = 409) { super(code); } }
@@ -96,12 +97,7 @@ async function sytexChecks(db: FuelDb, forms: string[]) {
   const codes = [...new Set(forms)];
   const reported = await db.query<{ form: string; liters: string }>(`SELECT sytex_form AS form, SUM(liters)::text AS liters FROM fnet_fuel_reports
     WHERE sytex_form = ANY($1::text[]) AND status<>'ANULADA' GROUP BY sytex_form`, [codes]);
-  const declared = await db.query<{ form: string; liters: string }>(`WITH latest AS (
-      SELECT i.formulario, MAX(m.imported_at) AS at FROM sytex_supply_import_items i JOIN sytex_supply_imports m ON m.id=i.import_id
-      WHERE i.formulario = ANY($1::text[]) GROUP BY i.formulario)
-    SELECT i.formulario AS form, COALESCE(SUM(CASE WHEN i.description ~* 'gas ?oil' THEN i.quantity ELSE 0 END),0)::text AS liters
-    FROM sytex_supply_import_items i JOIN sytex_supply_imports m ON m.id=i.import_id JOIN latest l ON l.formulario=i.formulario AND l.at=m.imported_at
-    GROUP BY i.formulario`, [codes]);
+  const declared = await supplyFuelByForm(db, codes);
   // Tank-load answers of the form (the same ones Control de cargas counts); they win over the supply declaration so nothing is counted twice.
   const answers = await db.query<StoredAnswer>(`WITH latest AS (
       SELECT a.form_code, MAX(m.imported_at) AS at FROM sytex_site_answers a JOIN sytex_supply_imports m ON m.id=a.import_id
@@ -111,10 +107,10 @@ async function sytexChecks(db: FuelDb, forms: string[]) {
     FROM sytex_site_answers a JOIN sytex_supply_imports m ON m.id=a.import_id JOIN latest l ON l.form_code=a.form_code AND l.at=m.imported_at`, [codes]);
   const tankLiters = new Map<string, number>();
   for (const load of fuelLoadsFromAnswers(answers)) tankLiters.set(load.formCode, (tankLiters.get(load.formCode) ?? 0) + (load.liters ?? 0));
-  const knownForms = new Set([...declared.map(r => r.form), ...answers.map(a => a.formCode)]);
+  const knownForms = new Set([...declared.keys(), ...answers.map(a => a.formCode)]);
   const sums = new Map(reported.map(r => [r.form, Number(r.liters)]));
   const declaredBy = new Map<string, number>();
-  for (const code of knownForms) declaredBy.set(code, tankLiters.get(code) || Number(declared.find(r => r.form === code)?.liters ?? 0));
+  for (const code of knownForms) declaredBy.set(code, tankLiters.get(code) || (declared.get(code) ?? 0));
   for (const code of codes) {
     const dec = declaredBy.get(code) ?? null, rep = sums.get(code) ?? 0;
     result.set(code, { state: sytexFuelState(dec, rep), declared: dec, reported: rep });
@@ -291,16 +287,17 @@ async function sytexAnswersForForms(db: FuelDb, forms: string[]) {
     FROM sytex_site_answers a JOIN sytex_supply_imports m ON m.id=a.import_id JOIN latest l ON l.form_code=a.form_code AND l.at=m.imported_at`, [forms]);
 }
 
-/** Gas oil declared as a supply in the latest Sytex import of each form. */
+/** Gas oil declared as a supply in the latest Sytex import of each form (forms with other supplies only count 0). */
 async function supplyFuelByForm(db: FuelDb, forms: string[]) {
-  if (!forms.length) return new Map<string, number>();
-  const rows = await db.query<{ form: string; liters: string }>(`WITH latest AS (
+  const totals = new Map<string, number>();
+  if (!forms.length) return totals;
+  const rows = await db.query<{ form: string; description: string | null; quantity: string | null }>(`WITH latest AS (
       SELECT i.formulario, MAX(m.imported_at) AS at FROM sytex_supply_import_items i JOIN sytex_supply_imports m ON m.id=i.import_id
       WHERE i.formulario = ANY($1::text[]) GROUP BY i.formulario)
-    SELECT i.formulario AS form, COALESCE(SUM(i.quantity),0)::text AS liters
-    FROM sytex_supply_import_items i JOIN sytex_supply_imports m ON m.id=i.import_id JOIN latest l ON l.formulario=i.formulario AND l.at=m.imported_at
-    WHERE i.description ~* 'gas ?oil' GROUP BY i.formulario`, [forms]);
-  return new Map(rows.map(r => [r.form, Number(r.liters)]));
+    SELECT i.formulario AS form, i.description, i.quantity::text AS quantity
+    FROM sytex_supply_import_items i JOIN sytex_supply_imports m ON m.id=i.import_id JOIN latest l ON l.formulario=i.formulario AND l.at=m.imported_at`, [forms]);
+  for (const r of rows) totals.set(r.form, (totals.get(r.form) ?? 0) + (supplyFuelLiters(r.description ?? '', r.quantity) ?? 0));
+  return totals;
 }
 
 /** Technicians register on their own loads; reviewers on any load. All callers must wrap this in one transaction. */

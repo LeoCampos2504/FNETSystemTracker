@@ -1,3 +1,4 @@
+import { supplyFuelLiters } from '@/lib/supply-fuel';
 import type { SiteControl, SiteControlRow, SiteFuelLoad, SiteServiceReport } from "@/contracts/operations";
 import { allowedProject, projectKey } from "@/server/operations-domain";
 import { getPrismaClient } from "@/server/prisma";
@@ -134,7 +135,7 @@ export function ecpFuelFromSupplies(supplies: FormSupply[], tasks: { code: strin
   const contexts = new Map(tasks.map(t => [t.code, t]));
   const dates = formExecutionDates(answers);
   return supplies.flatMap(item => {
-    const task = contexts.get(item.formCode), description = fold(item.description);
+    const task = contexts.get(item.formCode);
     if (!task) return [];
     const ecp = isEcpTask(task);
     // ECP lists bought and used diesel: only the used quantity counts. Elsewhere (correctives in BAS, for example)
@@ -142,9 +143,8 @@ export function ecpFuelFromSupplies(supplies: FormSupply[], tasks: { code: strin
     // it counts only when the form has no tank-load answer, so a load is never counted twice.
     if (ecp ? !item.usedQuantity : measuredForms.has(item.formCode)) return [];
     // Nafta/2T may be lawnmower supplies. Parts, purchases and capacity are not consumed diesel.
-    if (!item.groupName || !item.position || !/insumo/.test(fold(item.groupName)) ||
-      !/^(?:diesel|gas ?oil|infinia)\b/.test(description) || /filtro|aceite|bidon|envase|capacidad|comprad|solicitad|bombin|manguera|bomba|aditivo|pasta/.test(description)) return [];
-    const liters = answerNumber(item.quantity), siteCode = task.siteCode.trim().toUpperCase();
+    if (!item.groupName || !item.position || !/insumo/.test(fold(item.groupName))) return [];
+    const liters = supplyFuelLiters(item.description, item.quantity), siteCode = task.siteCode.trim().toUpperCase();
     if (!liters || liters <= 0 || !siteCode || siteCode.includes(",")) return [];
     return [{ id: "sytex-supply:" + JSON.stringify([item.formCode, item.groupName, item.position]), formCode: item.formCode,
       siteCode, siteName: task.siteName, project: task.project, ...dates(item.formCode, siteCode),
