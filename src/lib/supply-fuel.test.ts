@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest';
+import { fuelProduct } from './intra-transactions';
 import { supplyFuelLiters } from './supply-fuel';
 
 it('reads diesel wherever the technician wrote it', () => {
@@ -11,4 +12,9 @@ it('takes the litres from the description when the quantity is 1 or missing', ()
 });
 it('ignores parts, oil, extinguishers and lawnmower petrol', () => {
   expect(['Filtro de gas oil', 'Filtro de combustible', 'Aceite 15W-40 Diesel.', 'Aceite 2T', 'Nafta', 'Nafta infinia', 'Combustible (nafta)', 'Combustible para desmalezadora', 'Combustible tipo mezcla para desmalezadora', 'Bombín de combustible Gauss', 'Manguera para Gasoil', 'Tanque de combustible', 'MARCADOR DE COMBUSTIBLE', 'Matafuego', 'Testigo luminico'].filter(d => supplyFuelLiters(d, '2') !== null)).toEqual([]);
+});
+it('matches the same free text against the Intra product', () => {
+  expect(fuelProduct('Se cargó Gasoil al GE Cummins')).toEqual({ family: 'diesel', grade: '' });
+  expect(fuelProduct('Gasoil Estandar')).toEqual({ family: 'diesel', grade: 'standard' });
+  expect(fuelProduct('Filtro de gasoil')).toBeNull();
 });

@@ -1,6 +1,7 @@
 import type { IntraTransaction, IntraUsage } from '@/contracts/intra-transactions';
 import type { Material, SiteFuelLoad } from '@/contracts/operations';
 import { fold, siteCodeKey, zoneCode } from './filters';
+import { isDieselText } from './supply-fuel';
 import { milli } from './intra-stock';
 import { hasCatalogFamily, isOutsourced, materialFamilies, sameMaterial } from './supply-family';
 
@@ -21,7 +22,7 @@ export function sytexFormLink(value: string) {
 
 export function fuelProduct(value: string) {
   const description = fold(value);
-  if (/^(gasoil|gas oil|diesel)\b/.test(description) && !/filtro|aceite|bidon|envase|capacidad/.test(description)) {
+  if (isDieselText(value)) {
     return { family: 'diesel', grade: /premium|infinia|euro/.test(description) ? 'premium' : /estandar|comun|grado\s*2/.test(description) ? 'standard' : '' };
   }
   if (/^nafta\b/.test(description)) return { family: 'nafta', grade: /premium|infinia/.test(description) ? 'premium' : /super|estandar/.test(description) ? 'standard' : '' };

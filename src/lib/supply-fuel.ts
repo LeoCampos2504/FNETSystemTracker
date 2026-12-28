@@ -7,9 +7,15 @@ const FUEL = /\b(?:diesel|gas ?-?oil|infini[at]a)\b|^(?:carga de )?combustible\b
 const NOT_FUEL = /filtr|filto|aceite|bidon|envase|capacidad|comprad|solicitad|bombin|manguera|bomba|aditivo|pasta|marcador|medicion|instrumento|^tanque|matafuego|desmalez|motoguada|mezcla|nafta|junta/;
 const fold = (v: string) => v.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
 
-export function supplyFuelLiters(description: string, quantity: string | number | null): number | null {
+/** True when the text names diesel as fuel, not a part, oil or petrol. */
+export function isDieselText(description: string) {
   const text = fold(description);
-  if (!FUEL.test(text) || NOT_FUEL.test(text)) return null;
+  return FUEL.test(text) && !NOT_FUEL.test(text);
+}
+
+export function supplyFuelLiters(description: string, quantity: string | number | null): number | null {
+  if (!isDieselText(description)) return null;
+  const text = fold(description);
   let liters = quantity === null ? null : Number(String(quantity).trim().replace(',', '.'));
   // "45 litros de gasoil" with quantity 1: the litres are in the description.
   const written = /(\d+(?:[.,]\d+)?) ?(?:litros|lts|lt|l)\b/.exec(text);
