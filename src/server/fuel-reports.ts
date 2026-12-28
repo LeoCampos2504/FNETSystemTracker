@@ -4,7 +4,8 @@ import type { User } from '@/contracts';
 import { fuelLoadsFromAnswers, type StoredAnswer } from '@/server/services/site-control';
 import { fuelInDateRange } from '@/lib/site-fuel-loads';
 import { siteCodeKey } from '@/lib/filters';
-import { fuelPhotoName, fuelReportInputSchema, fuelReviewSchema, monthFolder, ticketKey, normalizeSiteCode, type FuelReportInput, sytexFuelState, type FuelReportRow, type FuelStatus, type SytexFuelCheck, type SiteFuelBalance, type WeeklyFuelReport, FUEL_REMAINDER_TOLERANCE, FUEL_REMAINDER_DAYS } from '@/lib/fuel-reports';
+import { allocateFuel, type AllocationUse } from '@/lib/fuel-allocation';
+import { fuelPhotoName, fuelReportInputSchema, fuelReviewSchema, monthFolder, ticketKey, normalizeSiteCode, type FuelReportInput, sytexFuelState, type FuelReportRow, type FuelStatus, type SytexFuelCheck, type SiteFuelBalance, type WeeklyFuelReport, FUEL_REMAINDER_TOLERANCE, FUEL_REMAINDER_DAYS, fuelDischargeSchema, type FuelDischarge } from '@/lib/fuel-reports';
 
 export class FuelReportError extends Error { constructor(public code: string, public status = 409) { super(code); } }
 export type FuelDb = { query<T>(sql: string, values?: unknown[]): Promise<T[]> };
@@ -225,40 +226,115 @@ async function knownZones(db: FuelDb) {
     ...Object.entries(CONFIRMED_SUBZONES).flatMap(([zone, list]) => list.map(sub_zone => ({ zone, sub_zone })))]);
   return { zones, subZones };
 }
+type DischargeDbRow = { id: string; report_id: string; site_code: string; site_name: string | null; sytex_form: string; created_by: string; by: string };
+/** Site key of a stored or Sytex site code. */
+const keyOf = (code: string) => siteCodeKey(code.toUpperCase());
+
 /**
- * What is left of each generator load (each ticket) after the gas oil Sytex declares as used at that site.
- * Fuel is loaded first and used in later forms, so each site is judged from its first load here and the declared use is
- * applied oldest load first. The newest loads keep the remainder: it is either still waiting for its form or was kept in a
- * BIM / used somewhere else, so only a remainder older than FUEL_REMAINDER_DAYS is marked overdue.
+ * What is left of each load (each ticket). Discharges registered at other sites are subtracted first; then, for generator
+ * loads, the gas oil Sytex declares at the load's site is applied oldest load first (fuel is loaded first and used in later
+ * forms). The newest loads keep the remainder: it is either still waiting for its form or was kept in a BIM, so only a
+ * remainder older than FUEL_REMAINDER_DAYS is marked overdue. BIM loads only go down with registered discharges.
  */
 async function loadRemainders(db: FuelDb, f: { zone?: string; subZone?: string }, now: Date) {
-  const where = ["r.operation='GENERADOR'", "r.status<>'ANULADA'", 'r.site_code IS NOT NULL'], values: unknown[] = [];
-  if (f.zone) { values.push(f.zone); where.push('r.zone=$' + values.length); }
-  if (f.subZone) { values.push(f.subZone); where.push('r.sub_zone=$' + values.length); }
-  const loads = await db.query<{ id: string; site_code: string; site_name: string | null; liters: string; loaded_at: string | Date }>(
-    'SELECT r.id, r.site_code, r.site_name, r.liters::text AS liters, r.loaded_at FROM fnet_fuel_reports r WHERE ' + where.join(' AND ') + ' ORDER BY r.loaded_at, r.created_at', values);
-  const remaining = new Map<string, { liters: number; overdue: boolean }>(), balances: SiteFuelBalance[] = [];
-  if (!loads.length) return { remaining, balances };
-  const keys = [...new Set(loads.map(r => siteCodeKey(r.site_code)))];
-  const answers = await sytexAnswersForSites(db, keys);
-  const bySite = new Map<string, typeof loads>();
-  for (const load of loads) { const key = siteCodeKey(load.site_code); bySite.set(key, [...(bySite.get(key) ?? []), load]); }
-  const sytexLoads = fuelLoadsFromAnswers(answers);
-  for (const [key, siteLoads] of bySite) {
-    const since = localStamp(siteLoads[0].loaded_at).slice(0, 10);
-    let pool = sytexLoads.filter(l => siteCodeKey(l.siteCode.toUpperCase()) === key && fuelInDateRange(l.date ?? l.reportedAt ?? null, { from: since, to: '' })).reduce((n, l) => n + (l.liters ?? 0), 0);
-    const declared = Math.round(pool * 100) / 100;
-    let loaded = 0, left = 0;
-    for (const load of siteLoads) {
-      const liters = Number(load.liters), used = Math.min(liters, pool); pool -= used;
-      const rest = Math.round((liters - used) * 100) / 100, ageDays = (now.getTime() - new Date(load.loaded_at).getTime()) / 86_400_000;
-      remaining.set(load.id, { liters: rest, overdue: rest > FUEL_REMAINDER_TOLERANCE && ageDays > FUEL_REMAINDER_DAYS });
-      loaded += liters; left += rest;
-    }
-    balances.push({ siteCode: siteLoads[0].site_code, siteName: siteLoads.find(l => l.site_name)?.site_name ?? null, loads: siteLoads.length,
-      loaded: Math.round(loaded * 100) / 100, declared, balance: Math.round(left * 100) / 100, since, leftover: siteLoads.some(l => remaining.get(l.id)!.overdue) });
+  const loads = await db.query<{ id: string; zone: string; sub_zone: string; operation: string; site_code: string | null; site_name: string | null; liters: string; loaded_at: string | Date }>(
+    "SELECT r.id, r.zone, r.sub_zone, r.operation, r.site_code, r.site_name, r.liters::text AS liters, r.loaded_at FROM fnet_fuel_reports r WHERE r.operation<>'VEHICULO' AND r.status<>'ANULADA' ORDER BY r.loaded_at, r.created_at");
+  const remaining = new Map<string, { liters: number; overdue: boolean }>(), balances: SiteFuelBalance[] = [], discharges = new Map<string, FuelDischarge[]>();
+  if (!loads.length) return { remaining, balances, discharges };
+  const registered = await db.query<DischargeDbRow>(`SELECT d.id, d.report_id, d.site_code, d.site_name, d.sytex_form, d.created_by, u.name AS by
+    FROM fnet_fuel_discharges d JOIN app_users u ON u.id=d.created_by WHERE d.removed_at IS NULL ORDER BY d.created_at`);
+  const keys = [...new Set(loads.filter(l => l.operation === 'GENERADOR' && l.site_code).map(l => keyOf(l.site_code!)))];
+  const forms = [...new Set(registered.map(d => d.sytex_form))];
+  const uses: AllocationUse[] = [], seen = new Set<string>();
+  for (const l of fuelLoadsFromAnswers([...await sytexAnswersForSites(db, keys), ...await sytexAnswersForForms(db, forms)])) {
+    if (seen.has(l.id)) continue;
+    seen.add(l.id);
+    uses.push({ form: l.formCode, siteKey: keyOf(l.siteCode), date: l.date ?? l.reportedAt ?? null, liters: l.liters ?? 0 });
   }
-  return { remaining, balances: balances.sort((a, b) => Number(b.leftover) - Number(a.leftover) || b.balance - a.balance) };
+  const result = allocateFuel({
+    loads: loads.map(l => ({ id: l.id, siteKey: l.site_code ? keyOf(l.site_code) : null, generator: l.operation === 'GENERADOR', liters: Number(l.liters), day: localStamp(l.loaded_at).slice(0, 10) })),
+    discharges: registered.map(d => ({ id: d.id, loadId: d.report_id, siteKey: keyOf(d.site_code), form: d.sytex_form })),
+    uses, formTotals: await supplyFuelByForm(db, forms),
+    inRange: (date, from) => fuelInDateRange(date, { from, to: '' }),
+  });
+  for (const d of registered) {
+    const found = result.discharged.get(d.id);
+    if (!found) continue;
+    discharges.set(d.report_id, [...(discharges.get(d.report_id) ?? []), { id: d.id, siteCode: d.site_code, siteName: d.site_name, sytexForm: d.sytex_form, liters: found.liters, declared: found.declared, by: d.by, createdById: d.created_by }]);
+  }
+  const bySite = new Map<string, typeof loads>();
+  for (const load of loads) {
+    const generator = load.operation === 'GENERADOR', rest = result.remaining.get(load.id)!, ageDays = (now.getTime() - new Date(load.loaded_at).getTime()) / 86_400_000;
+    remaining.set(load.id, { liters: rest, overdue: generator && rest > FUEL_REMAINDER_TOLERANCE && ageDays > FUEL_REMAINDER_DAYS });
+    if (!generator || !load.site_code || (f.zone && load.zone !== f.zone) || (f.subZone && load.sub_zone !== f.subZone)) continue;
+    const key = keyOf(load.site_code); bySite.set(key, [...(bySite.get(key) ?? []), load]);
+  }
+  const round = (n: number) => Math.round(n * 100) / 100;
+  for (const [key, siteLoads] of bySite) {
+    const elsewhere = round(siteLoads.reduce((n, l) => n + (discharges.get(l.id) ?? []).reduce((m, d) => m + d.liters, 0), 0));
+    balances.push({ siteCode: siteLoads[0].site_code!, siteName: siteLoads.find(l => l.site_name)?.site_name ?? null, loads: siteLoads.length,
+      loaded: round(siteLoads.reduce((n, l) => n + Number(l.liters), 0)), declared: result.siteDeclared.get(key) ?? 0,
+      balance: round(siteLoads.reduce((n, l) => n + remaining.get(l.id)!.liters, 0)), since: localStamp(siteLoads[0].loaded_at).slice(0, 10),
+      leftover: siteLoads.some(l => remaining.get(l.id)!.overdue), ...(elsewhere ? { elsewhere } : {}) });
+  }
+  return { remaining, balances: balances.sort((a, b) => Number(b.leftover) - Number(a.leftover) || b.balance - a.balance), discharges };
+}
+
+/** Latest Sytex answers of specific forms. */
+async function sytexAnswersForForms(db: FuelDb, forms: string[]) {
+  if (!forms.length) return [];
+  return db.query<StoredAnswer>(`WITH latest AS (
+      SELECT a.form_code, MAX(m.imported_at) AS at FROM sytex_site_answers a JOIN sytex_supply_imports m ON m.id=a.import_id
+      WHERE a.form_code = ANY($1::text[]) GROUP BY a.form_code)
+    SELECT a.form_code AS "formCode", a.site_code AS "siteCode", a.site_name AS "siteName", a.topic, a.grupo AS "groupName", a.indice AS position,
+      a.pregunta AS question, a.respuesta AS answer, a.reported_at AS "reportedAt"
+    FROM sytex_site_answers a JOIN sytex_supply_imports m ON m.id=a.import_id JOIN latest l ON l.form_code=a.form_code AND l.at=m.imported_at`, [forms]);
+}
+
+/** Gas oil declared as a supply in the latest Sytex import of each form. */
+async function supplyFuelByForm(db: FuelDb, forms: string[]) {
+  if (!forms.length) return new Map<string, number>();
+  const rows = await db.query<{ form: string; liters: string }>(`WITH latest AS (
+      SELECT i.formulario, MAX(m.imported_at) AS at FROM sytex_supply_import_items i JOIN sytex_supply_imports m ON m.id=i.import_id
+      WHERE i.formulario = ANY($1::text[]) GROUP BY i.formulario)
+    SELECT i.formulario AS form, COALESCE(SUM(i.quantity),0)::text AS liters
+    FROM sytex_supply_import_items i JOIN sytex_supply_imports m ON m.id=i.import_id JOIN latest l ON l.formulario=i.formulario AND l.at=m.imported_at
+    WHERE i.description ~* 'gas ?oil' GROUP BY i.formulario`, [forms]);
+  return new Map(rows.map(r => [r.form, Number(r.liters)]));
+}
+
+/** Technicians register on their own loads; reviewers on any load. All callers must wrap this in one transaction. */
+export async function addFuelDischarge(db: FuelDb, user: User, raw: unknown) {
+  assertActive(user);
+  const input = fuelDischargeSchema.parse(raw);
+  const [load] = await db.query<{ reporter_id: string; status: FuelStatus; operation: string; site_code: string | null; sytex_form: string | null }>(
+    'SELECT reporter_id,status,operation,site_code,sytex_form FROM fnet_fuel_reports WHERE id=$1::uuid FOR UPDATE', [input.id]);
+  if (!load) throw new FuelReportError('NOT_FOUND', 404);
+  if (!(await canReview(db, user)) && !(user.role === 'TECHNICIAN' && load.reporter_id === user.id)) throw new FuelReportError('FORBIDDEN', 403);
+  if (load.status === 'ANULADA' || load.operation === 'VEHICULO') throw new FuelReportError('DISCHARGE_NOT_ALLOWED', 422);
+  const found = await siteOfForm(db, input.sytexForm);
+  const code = found?.siteCode ?? input.siteCode;
+  if (!code) throw new FuelReportError('SITE_REQUIRED', 422);
+  const siteCode = normalizeSiteCode(code).slice(0, 40);
+  // The load's own form at its own site is already subtracted by the automatic count.
+  if (input.sytexForm === load.sytex_form && load.site_code && keyOf(load.site_code) === keyOf(siteCode)) throw new FuelReportError('DISCHARGE_OWN_FORM', 422);
+  const dup = await db.query('SELECT 1 FROM fnet_fuel_discharges WHERE report_id=$1::uuid AND sytex_form=$2 AND site_code=$3 AND removed_at IS NULL', [input.id, input.sytexForm, siteCode]);
+  if (dup.length) throw new FuelReportError('DUPLICATE_DISCHARGE', 409);
+  const id = randomUUID();
+  await db.query('INSERT INTO fnet_fuel_discharges(id,report_id,site_code,site_name,sytex_form,created_by) VALUES($1::uuid,$2::uuid,$3,$4,$5,$6::uuid) RETURNING id',
+    [id, input.id, siteCode, found?.siteName || null, input.sytexForm, user.id]);
+  return { id };
+}
+
+/** Kept in the table with who removed it. All callers must wrap this in one transaction. */
+export async function removeFuelDischarge(db: FuelDb, user: User, rawId: string) {
+  assertActive(user);
+  const id = uuid.parse(rawId);
+  const [row] = await db.query<{ created_by: string }>('SELECT created_by FROM fnet_fuel_discharges WHERE id=$1::uuid AND removed_at IS NULL FOR UPDATE', [id]);
+  if (!row) throw new FuelReportError('NOT_FOUND', 404);
+  if (!(await canReview(db, user)) && !(user.role === 'TECHNICIAN' && row.created_by === user.id)) throw new FuelReportError('FORBIDDEN', 403);
+  await db.query('UPDATE fnet_fuel_discharges SET removed_by=$2::uuid,removed_at=CURRENT_TIMESTAMP WHERE id=$1::uuid RETURNING id', [id, user.id]);
+  return { id };
 }
 
 /** Latest Sytex answers of the forms at these sites (site keys without leading zeros, as siteCodeKey). */
@@ -307,6 +383,10 @@ export async function weeklyFuelReport(db: FuelDb, user: User, day: string, now 
     g.loads++; g.liters = round(g.liters + liters); g.byOperation[l.operation] = round(g.byOperation[l.operation] + liters);
     if (l.operation === 'GENERADOR' && l.site_code) siteGroup.set(siteCodeKey(l.site_code), { zone: l.zone, subZone: l.sub_zone, name: l.site_name, code: l.site_code });
   }
+  const moved = await db.query<{ zone: string; sub_zone: string; site_code: string; site_name: string | null }>(
+    `SELECT r.zone, r.sub_zone, d.site_code, d.site_name FROM fnet_fuel_discharges d JOIN fnet_fuel_reports r ON r.id=d.report_id
+     WHERE d.removed_at IS NULL AND r.status<>'ANULADA' AND r.id = ANY($1::uuid[])`, [loads.map(l => l.id)]);
+  for (const d of moved) if (!siteGroup.has(siteCodeKey(d.site_code))) siteGroup.set(siteCodeKey(d.site_code), { zone: d.zone, subZone: d.sub_zone, name: d.site_name, code: d.site_code });
   // Where it was used: gas oil Sytex declares that week at the sites loaded that week.
   const used = new Map<string, { code: string; date: string | null; liters: number }[]>();
   for (const u of fuelLoadsFromAnswers(await sytexAnswersForSites(db, [...siteGroup.keys()]))) {
@@ -340,7 +420,9 @@ export async function listFuelReports(db: FuelDb, user: User, raw: Partial<z.inf
   const reviewer = await canReview(db, user);
   const { zones, subZones } = await knownZones(db);
   if (user.role === 'TECHNICIAN') {
-    const rows = await loadRows(db, 'WHERE r.reporter_id=$1::uuid', [user.id], 100);
+    const own_rows = await loadRows(db, 'WHERE r.reporter_id=$1::uuid', [user.id], 100);
+    const left = await loadRemainders(db, {}, now);
+    const rows = own_rows.map(r => ({ ...r, remaining: left.remaining.get(r.id) ?? null, discharges: left.discharges.get(r.id) ?? [] }));
     // The form defaults to the technician's own zone.
     const [own] = await db.query<{ zone: string; sub_zone: string }>('SELECT zone,sub_zone FROM fnet_fuel_technicians WHERE user_id=$1::uuid', [user.id]);
     return { rows, canReview: false, zones, subZones, ownZone: own?.zone ?? '', ownSubZone: own?.sub_zone ?? '' };
@@ -353,8 +435,8 @@ export async function listFuelReports(db: FuelDb, user: User, raw: Partial<z.inf
   if (f.from) { values.push(`${f.from}T00:00:00${AR_OFFSET}`); where.push(`r.loaded_at >= $${values.length}::timestamptz`); }
   if (f.to) { values.push(`${f.to}T00:00:00${AR_OFFSET}`); where.push(`r.loaded_at < ($${values.length}::timestamptz + interval '1 day')`); }
   const loaded = await loadRows(db, where.length ? `WHERE ${where.join(' AND ')}` : '', values);
-  const { remaining, balances } = await loadRemainders(db, { zone: f.zone, subZone: f.subZone }, now);
-  const rows = loaded.map(r => ({ ...r, remaining: remaining.get(r.id) ?? null }));
+  const { remaining, balances, discharges } = await loadRemainders(db, { zone: f.zone, subZone: f.subZone }, now);
+  const rows = loaded.map(r => ({ ...r, remaining: remaining.get(r.id) ?? null, discharges: discharges.get(r.id) ?? [] }));
   return { rows, canReview: reviewer, zones, subZones, ownZone: '', ownSubZone: '', balances };
 }
 

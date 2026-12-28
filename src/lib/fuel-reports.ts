@@ -88,7 +88,14 @@ export function sytexFuelState(declared: number | null, reported: number): Sytex
 /** Remainder of a generator load after the gas oil Sytex declares used; overdue when it is older than FUEL_REMAINDER_DAYS. */
 export type FuelRemainder = { liters: number; overdue: boolean };
 /** Litres left over per site (sum of the remainders of its loads). */
-export type SiteFuelBalance = { siteCode: string; siteName: string | null; loads: number; loaded: number; declared: number; balance: number; since: string; leftover: boolean };
+export type SiteFuelBalance = { elsewhere?: number; siteCode: string; siteName: string | null; loads: number; loaded: number; declared: number; balance: number; since: string; leftover: boolean };
+/** Fuel of a load used at another site. `liters` is what Sytex declares in that form, limited to what was left of the load. */
+export type FuelDischarge = { id: string; siteCode: string; siteName: string | null; sytexForm: string; liters: number; declared: number | null; by: string; createdById: string };
+export const fuelDischargeSchema = z.object({
+  id: z.string().uuid(),
+  sytexForm: z.string().trim().transform(v => v.toUpperCase()).pipe(z.string().regex(/^FO-\d{2}-\d{5,6}$/, 'Formato FO-26-123456')),
+  siteCode: optional(40),
+}).strict();
 /** Litres tolerated before a remainder counts, and days a load may wait for its form to be filled. */
 export const FUEL_REMAINDER_TOLERANCE = 5;
 export const FUEL_REMAINDER_DAYS = 7;
@@ -111,6 +118,7 @@ export type FuelReportRow = {
   sytexCheck: SytexFuelCheck | null;
   /** Generator loads, reviewers only: what is left of this load after the declared use. */
   remaining: FuelRemainder | null;
+  discharges?: FuelDischarge[];
 };
 
 const MONTHS = ['ENERO', 'FEBRERO', 'MARZO', 'ABRIL', 'MAYO', 'JUNIO', 'JULIO', 'AGOSTO', 'SEPTIEMBRE', 'OCTUBRE', 'NOVIEMBRE', 'DICIEMBRE'];

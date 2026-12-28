@@ -25,6 +25,9 @@ const messages: Record<string, string> = {
   FUEL_STORAGE_PENDING: 'El módulo todavía no tiene sus tablas habilitadas. No se guardó nada.',
   EMAIL_IN_USE: 'Ya existe una cuenta con ese correo.',
   SITE_REQUIRED: 'Ese formulario todavía no está en la app: escribí el código del sitio.',
+  DUPLICATE_DISCHARGE: 'Esa descarga ya está registrada en esta carga.',
+  DISCHARGE_OWN_FORM: 'Ese es el formulario de la misma carga: se descuenta solo.',
+  DISCHARGE_NOT_ALLOWED: 'En esta carga no se pueden registrar descargas.',
   INVALID_ORIGIN: 'La solicitud se bloqueó por seguridad. Recargá la página.',
 };
 type ApiError = Error & { fields?: { path: string; message: string }[] };
@@ -177,6 +180,42 @@ function LoadForm({ userName, zones, subZones, ownZone, ownSubZone, onSaved }: {
   </form>;
 }
 
+/** Fuel of this load used at other sites, and the button to register one with its Sytex form. */
+function Discharges({ row, reviewer, mine, onChange }: { row: FuelReportRow; reviewer: boolean; mine: boolean; onChange: () => void }) {
+  const [open, setOpen] = useState(false), [form, setForm] = useState(''), [site, setSite] = useState(''), [busy, setBusy] = useState(false), [error, setError] = useState('');
+  const code = form.trim().toUpperCase(), [found, setFound] = useState<FormSite | null>(null);
+  useEffect(() => {
+    if (!open || !FORM_CODE.test(code)) return;
+    let active = true;
+    call<{ site: FormSite['site'] }>(`/api/cargas/formulario?codigo=${encodeURIComponent(code)}`).then(r => { if (active) setFound({ code, site: r.site }); }).catch(() => { if (active) setFound({ code, site: null }); });
+    return () => { active = false; };
+  }, [open, code]);
+  const lookup = found?.code === code ? found : null, needsSite = !!lookup && !lookup.site;
+  const fmt = (n: number) => n.toLocaleString('es-AR', { maximumFractionDigits: 2 });
+  const list = row.discharges ?? [], left = row.remaining?.liters ?? 0;
+  const canAdd = (reviewer || mine) && row.operation !== 'VEHICULO' && row.status !== 'ANULADA' && left > FUEL_REMAINDER_TOLERANCE;
+  async function run(action: () => Promise<unknown>) {
+    setBusy(true); setError('');
+    try { await action(); setOpen(false); setForm(''); setSite(''); onChange(); }
+    catch (err) { setError((err as Error).message); } finally { setBusy(false); }
+  }
+  const save = () => run(() => postJson('/api/cargas/descargas', { id: row.id, sytexForm: code, siteCode: needsSite ? site || null : null }));
+  if (!list.length && !canAdd) return null;
+  return <div style={{ marginTop: 8 }}>
+    {list.map(d => <div className={s.hint} key={d.id}>Descarga en <b>{d.siteCode}{d.siteName ? ` · ${d.siteName}` : ''}</b> ({d.sytexForm}): {d.declared === null ? 'esperando los litros de Sytex' : <b>{fmt(d.liters)} L</b>} · {d.by}
+      {(reviewer || mine) && <button type="button" className={s.linkButton} disabled={busy} onClick={() => { if (window.confirm('¿Quitar esta descarga?')) void run(() => call(`/api/cargas/descargas?id=${d.id}`, { method: 'DELETE' })); }}> Quitar</button>}</div>)}
+    {canAdd && !open && <div className={s.actions}><button type="button" onClick={() => setOpen(true)}>Registrar descarga ({fmt(left)} L disponibles)</button></div>}
+    {open && <form onSubmit={e => { e.preventDefault(); void save(); }}>
+      <label>Formulario Sytex donde se descargó<input value={form} onChange={e => setForm(e.target.value)} required autoCapitalize="characters" placeholder="FO-26-" />
+        {lookup?.site && <small style={{ color: '#2f7a4a' }}>Sitio {lookup.site.siteCode}{lookup.site.siteName ? ` · ${lookup.site.siteName}` : ''}</small>}</label>
+      {needsSite && <label>Sitio <small>El formulario todavía no está en la app: escribí el código</small><input value={site} onChange={e => setSite(e.target.value)} required autoCapitalize="characters" /></label>}
+      <p className={s.hint}>Los litros salen solos de lo que se declare en ese formulario.</p>
+      <div className={s.actions}><button className={s.ok} disabled={busy || !FORM_CODE.test(code)}>Guardar descarga</button><button type="button" disabled={busy} onClick={() => setOpen(false)}>Cancelar</button></div>
+    </form>}
+    {error && <div className={s.error} role="alert">{error}</div>}
+  </div>;
+}
+
 function LoadCard({ row, reviewer, mine, onChange }: { row: FuelReportRow; reviewer: boolean; mine: boolean; onChange: () => void }) {
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [observing, setObserving] = useState(false), [comment, setComment] = useState('');
   const ticket = row.files.find(f => f.kind === 'TICKET'), extras = row.files.filter(f => f.kind === 'EXTRA');
@@ -197,8 +236,9 @@ function LoadCard({ row, reviewer, mine, onChange }: { row: FuelReportRow; revie
         {!mine && <span>Técnico <b>{row.reporter}</b></span>}
       </div>
       {row.sytexCheck && <span className={s.badge} data-tone={row.sytexCheck.state === 'COINCIDE' ? 'ok' : undefined} title="Informativo: puede haber sobrante de una carga anterior, carga al BIM o dos cargas para un mismo formulario">{row.sytexCheck.state === 'COINCIDE' ? `Sytex declara ${row.sytexCheck.declared} L: coincide` : row.sytexCheck.state === 'DIFIERE' ? `Sytex declara ${row.sytexCheck.declared} L en este formulario (cargas registradas: ${row.sytexCheck.reported} L)` : 'Sytex todavía no tiene los insumos de este formulario'}</span>}
-      {row.remaining && row.remaining.liters > FUEL_REMAINDER_TOLERANCE && <span className={s.badge} data-tone={row.remaining.overdue ? 'alert' : undefined} title="Sytex no declara que se haya usado todo el combustible de esta carga: quedó en el sitio, en un BIM o se usó en otro lado">{row.remaining.overdue ? 'Quedan ' + row.remaining.liters.toLocaleString('es-AR') + ' L de esta carga sin declarar en Sytex' : 'Por declarar: ' + row.remaining.liters.toLocaleString('es-AR') + ' L (carga reciente)'}</span>}
+      {row.remaining && row.remaining.liters > FUEL_REMAINDER_TOLERANCE && <span className={s.badge} data-tone={row.remaining.overdue ? 'alert' : undefined} title="Sytex no declara que se haya usado todo el combustible de esta carga: quedó en el sitio, en un BIM o se usó en otro lado">{row.operation === 'BIDON' ? 'Quedan ' + row.remaining.liters.toLocaleString('es-AR') + ' L en el BIM' : row.remaining.overdue ? 'Quedan ' + row.remaining.liters.toLocaleString('es-AR') + ' L de esta carga sin declarar en Sytex' : 'Por declarar: ' + row.remaining.liters.toLocaleString('es-AR') + ' L (carga reciente)'}</span>}
       {row.kmWarning && <span className={s.badge} data-tone="alert">Kilometraje menor o igual a la carga anterior ({row.previousKm?.toLocaleString('es-AR')} km)</span>}
+      <Discharges row={row} reviewer={reviewer} mine={mine} onChange={onChange} />
       {row.notes && <p className={s.hint}>{row.notes}</p>}
       {row.reviewComment && <div className={s.comment}>{row.reviewedBy ? `${row.reviewedBy}: ` : ''}{row.reviewComment}</div>}
       {extras.length > 0 && <div className={s.extraPhotos}>{extras.map(f => <a key={f.id} href={photoUrl(f.id)} target="_blank" rel="noreferrer"><img src={photoUrl(f.id)} alt="Foto adicional" loading="lazy" /></a>)}</div>}
@@ -321,8 +361,8 @@ function SiteBalances({ balances }: { balances: SiteFuelBalance[] }) {
   return <details className={s.balances} open={overdue.length > 0}>
     <summary>{overdue.length ? <span style={{ color: '#b24b42' }}>Combustible de cargas sin declarar en {overdue.length} {overdue.length === 1 ? 'sitio' : 'sitios'}</span> : 'Combustible por declarar (cargas recientes)'}</summary>
     <p className={s.hint}>De cada carga se descuenta el gasoil que Sytex declara usado en el sitio (la carga más vieja primero). Lo que queda se pudo usar en otro lado, quedó en el sitio o en un BIM: conviene preguntarle al técnico. Es rojo si la carga tiene más de {FUEL_REMAINDER_DAYS} días.</p>
-    <table><thead><tr><th>Sitio</th><th>Desde</th><th>Cargas</th><th>Cargado (L)</th><th>Sytex declara (L)</th><th>Queda (L)</th></tr></thead>
-      <tbody>{pending.map(x => <tr key={x.siteCode} style={x.leftover ? { background: '#fff4f2' } : undefined}><td>{x.siteCode}{x.siteName ? ' · ' + x.siteName : ''}</td><td>{x.since}</td><td>{x.loads}</td><td>{fmt(x.loaded)}</td><td>{fmt(x.declared)}</td><td><b style={x.leftover ? { color: '#b24b42' } : undefined}>{fmt(x.balance)}</b></td></tr>)}</tbody></table>
+    <table><thead><tr><th>Sitio</th><th>Desde</th><th>Cargas</th><th>Cargado (L)</th><th>Sytex declara (L)</th><th>En otros sitios (L)</th><th>Queda (L)</th></tr></thead>
+      <tbody>{pending.map(x => <tr key={x.siteCode} style={x.leftover ? { background: '#fff4f2' } : undefined}><td>{x.siteCode}{x.siteName ? ' · ' + x.siteName : ''}</td><td>{x.since}</td><td>{x.loads}</td><td>{fmt(x.loaded)}</td><td>{fmt(x.declared)}</td><td>{fmt(x.elsewhere ?? 0)}</td><td><b style={x.leftover ? { color: '#b24b42' } : undefined}>{fmt(x.balance)}</b></td></tr>)}</tbody></table>
   </details>;
 }
 export function FuelReports({ userName, role }: { userName: string; role: string }) {

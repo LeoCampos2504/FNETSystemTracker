@@ -2,7 +2,7 @@ import { PGlite } from '@electric-sql/pglite';
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import type { User } from '@/contracts';
-import { createFuelReport, fuelPhotoExport, fuelReportFile, listFuelReports, weeklyFuelReport, parseLoadedAt, reviewFuelReport, saveFuelTechnician, type FuelDb } from './fuel-reports';
+import { addFuelDischarge, removeFuelDischarge, createFuelReport, fuelPhotoExport, fuelReportFile, listFuelReports, weeklyFuelReport, parseLoadedAt, reviewFuelReport, saveFuelTechnician, type FuelDb } from './fuel-reports';
 
 const admin = { id: '00000000-0000-4000-8000-000000000001', role: 'ADMIN', active: true, name: 'Admin de prueba' } as User;
 const coord = { ...admin, id: '00000000-0000-4000-8000-000000000002', role: 'COORDINATOR', name: 'Coordinación' } as User;
@@ -49,6 +49,7 @@ beforeEach(async () => {
   await pg.exec(readFileSync(new URL('../../prisma/migrations/20261209_add_fuel_reports/migration.sql', import.meta.url), 'utf8'));
   await pg.exec(readFileSync(new URL('../../prisma/migrations/20261210_add_fuel_subzones/migration.sql', import.meta.url), 'utf8'));
   await pg.exec(readFileSync(new URL('../../prisma/migrations/20261211_add_fuel_mendel_payment/migration.sql', import.meta.url), 'utf8'));
+  await pg.exec(readFileSync(new URL('../../prisma/migrations/20261228_add_fuel_discharges/migration.sql', import.meta.url), 'utf8'));
   for (const t of [tech, other]) await pg.query('INSERT INTO fnet_fuel_technicians(user_id,zone,created_by) VALUES($1,$2,$3)', [t.id, 'Salta - Metán', admin.id]);
 });
 afterEach(async () => { await pg.close(); });
@@ -219,4 +220,30 @@ it('creates technician accounts only for admins and disables them closing their 
   expect((await pg.query('SELECT role,active FROM app_users WHERE id=$1', [id])).rows).toEqual([{ role: 'TECHNICIAN', active: false }]);
   expect((await pg.query('SELECT zone FROM fnet_fuel_technicians WHERE user_id=$1', [id])).rows).toEqual([{ zone: 'NON' }]);
   expect((await pg.query('SELECT 1 FROM app_sessions WHERE user_id=$1', [id])).rows).toHaveLength(0);
+});
+
+it('subtracts the fuel used at another site with the litres its Sytex form declares', async () => {
+  const { id } = await create(tech, { siteCode: 'ST00206', sytexForm: 'FO-26-999999', liters: 200, ticketNumber: '50' }, jpeg(50));
+  const mine = async () => (await listFuelReports(db, tech, {}, now)).rows[0];
+  expect((await mine()).remaining?.liters).toBe(200);
+  await expect(tx(d => addFuelDischarge(d, other, { id, sytexForm: 'FO-26-400004' }))).rejects.toMatchObject({ code: 'FORBIDDEN' });
+  await expect(tx(d => addFuelDischarge(d, tech, { id, sytexForm: 'FO-26-999999', siteCode: 'ST206' }))).rejects.toMatchObject({ code: 'DISCHARGE_OWN_FORM' });
+  const added = await tx(d => addFuelDischarge(d, tech, { id, sytexForm: 'fo-26-400004' }));
+  await expect(tx(d => addFuelDischarge(d, tech, { id, sytexForm: 'FO-26-400004' }))).rejects.toMatchObject({ code: 'DUPLICATE_DISCHARGE' });
+  expect(await mine()).toMatchObject({ remaining: { liters: 100 }, discharges: [{ siteCode: 'ST444', sytexForm: 'FO-26-400004', liters: 100 }] });
+  await tx(d => addFuelDischarge(d, coord, { id, sytexForm: 'FO-26-888888', siteCode: 'ST9' }));
+  expect((await mine()).discharges?.[1]).toMatchObject({ declared: null, liters: 0 });
+  await expect(tx(d => removeFuelDischarge(d, other, added.id))).rejects.toMatchObject({ code: 'FORBIDDEN' });
+  await tx(d => removeFuelDischarge(d, tech, added.id));
+  expect((await mine()).remaining?.liters).toBe(200);
+});
+
+it('does not count the same form twice between a registered discharge and the site of another load', async () => {
+  const first = await create(tech, { siteCode: 'ST500', liters: 80, sytexForm: 'FO-26-999998', ticketNumber: '51', loadedAt: '2026-12-05T09:00' }, jpeg(51));
+  await create(tech, { siteCode: 'ST444', liters: 100, sytexForm: 'FO-26-999997', ticketNumber: '52' }, jpeg(52));
+  await tx(d => addFuelDischarge(d, tech, { id: first.id, sytexForm: 'FO-26-400004' }));
+  const rows = (await listFuelReports(db, coord, {}, now)).rows;
+  const left = Object.fromEntries(rows.map(r => [r.ticketNumber, r.remaining?.liters]));
+  // FO-26-400004 declares 100 L: 80 go to the discharge, its other 20 L and the 50 L of the other form stay for ST444.
+  expect(left).toEqual({ '51': 0, '52': 30 });
 });
