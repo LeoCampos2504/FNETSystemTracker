@@ -29,7 +29,8 @@ export type SytexMaintenanceFact = { siteCode: string; kind: SytexMaintenanceKin
 export type SytexSiteTopic = "COMBUSTIBLE" | "SERVICE_GE" | "FLUIDOS" | "FILTROS_AA" | "HOROMETRO" | "EJECUCION";
 /** One answer of a form kept as Sytex wrote it, so the control can be read again without asking Sytex. */
 export type SytexSiteAnswer = { formCode: string; siteCode: string; siteName: string; topic: SytexSiteTopic; group: string; index: string; question: string; answer: string; reportedAt: string };
-const MAX_ROWS = 300_000;
+// Three months of every project already pass 300.000 answers (the synchronization stopped saving on 24/12).
+const MAX_ROWS = 800_000;
 // Sytex exports use the language of the session that downloaded them; both spellings are the same export.
 const HEADER_ALIASES: Record<string, string> = {
   form: "formulario", group: "grupo", index: "indice", question: "pregunta", answer: "respuesta",

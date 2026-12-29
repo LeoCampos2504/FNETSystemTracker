@@ -20,7 +20,7 @@ const errorMessages: Record<string, string> = {
   SYTEX_EXPORT_HEADERS_MISSING: "Este archivo no tiene las columnas del export de respuestas de Sytex.",
   SYTEX_EXPORT_HEADERS_AMBIGUOUS: "Hay columnas requeridas repetidas; revisá el archivo.",
   SYTEX_EXPORT_EMPTY: "El archivo no contiene respuestas.",
-  SYTEX_EXPORT_TOO_MANY_ROWS: "La carga supera las 300.000 respuestas admitidas.",
+  SYTEX_EXPORT_TOO_MANY_ROWS: "La carga supera las 800.000 respuestas admitidas.",
   FILE_TOO_LARGE: "Los archivos superan los 40 MB admitidos por carga.",
   XLSX_REQUIRED: "Seleccioná solo archivos Excel .xlsx (hasta 80 por carga).",
   SYTEX_EXPORT_FILE_UNKNOWN: "Uno de los archivos no es un export de respuestas ni un listado de formularios de Sytex.",
